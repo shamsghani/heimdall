@@ -181,7 +181,18 @@ public partial class SwissBlueprintWindow : Window
             onAcceptBiosRisk: () => { _runtime.AcceptCurrentBiosRisk(); RefreshLogsHeaderNow(); },
             onApplySetup: id => _runtime.ApplySetupPreset(id),
             onSaveSetup: name => _runtime.SaveCurrentAsSetup(name),
-            onDeleteSetup: id => _runtime.DeleteSetupPreset(id));
+            onDeleteSetup: id => _runtime.DeleteSetupPreset(id),
+            onSetRefreshRate: hz => _ = _runtime.SetDisplayRefreshRateAsync(hz),
+            onSetPowerMode: mode => _ = _runtime.SetWindowsPowerModeAsync(mode),
+            onSetBrightness: pct => _ = _runtime.SetDisplayBrightnessAsync(pct),
+            onSetBatterySleepSeconds: sec => _ = _runtime.SetBatteryDisplaySleepAsync(sec),
+            onUpdateDisplaySettings: (upd, applyNow) => _runtime.UpdateDisplayPowerSettings(upd, applyNow),
+            onScanGpuRouting: () => _ = _runtime.ScanGpuRoutingAsync(),
+            onOpenGraphicsSettings: () => _runtime.OpenWindowsGraphicsSettings(),
+            onRefreshDisplayState: () => _ = _runtime.RefreshDisplayAndPowerStatesAsync(runGpuScan: true),
+            onUpdateAlertAudio: upd => _runtime.UpdateAlertAudioSettings(upd),
+            onTestSound: kind => _runtime.TestAlertSound(kind),
+            onOpenStateFolder: () => _runtime.OpenStateFolder());
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>
@@ -191,6 +202,7 @@ public partial class SwissBlueprintWindow : Window
         };
 
         _runtime.TelemetryUpdated += OnTelemetryUpdated;
+        _runtime.DisplayStateUpdated += RefreshDisplayViewState;
         _runtime.ToastRaised += ShowToast;
         _runtime.ExitRequested += () => Dispatcher.Invoke(SafeExit);
         _runtime.PollIntervalAdjusted += ms => Dispatcher.Invoke(() => SyncPollIntervalCombo(ms));
@@ -340,7 +352,16 @@ public partial class SwissBlueprintWindow : Window
                 preview.Latest, preview.Settings, preview.IsAdmin && preview.IsHardwareVerified, preview.IsGovernorArmed, preview.ManagingPlan,
                 preview.PreviewDrainState, preview.PreviewChargeWrite, preview.PreviewClockProbeText,
                 isClockProbing: false, preview.PreviewPlanStatusText, forceSyncCapInputs: true);
-            _vm.PowerBattery.UpdateStage7bState(
+            _vm.PowerBattery.UpdateDisplayPowerState(
+                preview.Settings.DisplayPower,
+                preview.PreviewDisplayState,
+                preview.PreviewPowerModeState,
+                preview.PreviewBrightnessState,
+                preview.PreviewDisplaySleepState,
+                preview.PreviewGpuRouting,
+                preview.PreviewDisplayStatusText,
+                isScanningGpu: false);
+            _vm.Settings.UpdateStage7bState(
                 preview.PreviewInstallSecure,
                 preview.PreviewInstallMsg ?? "Autostart refused: portable/dev build (not inside %ProgramFiles%\\Heimdall).",
                 preview.PreviewAutostartInstalled,
@@ -403,7 +424,8 @@ public partial class SwissBlueprintWindow : Window
             _runtime.LastAcDrainState, _runtime.LastChargeWriteResult,
             _runtime.LastClockProbeText, _runtime.IsClockProbing,
             _runtime.LastPlanStatusText);
-        _vm.PowerBattery.UpdateStage7bState(
+        RefreshDisplayViewState();
+        _vm.Settings.UpdateStage7bState(
             _runtime.IsInstallPathSecure,
             _runtime.InstallSecurityMessage,
             _runtime.AutostartTaskInstalled,
@@ -415,8 +437,24 @@ public partial class SwissBlueprintWindow : Window
             _runtime.BootRecoveryStatusText);
         _vm.ThermalSafety.UpdateAutoArmNote(_runtime.AutoArmStatusText);
 
-        SetTaskbarFlash(snap.GuardState == GuardState.Cutoff);
+        bool flashAllowed = snap.GuardState == GuardState.Cutoff &&
+                            _runtime.Coordinator.Settings.AlertAudio.TaskbarFlashOnCutoff;
+        SetTaskbarFlash(flashAllowed);
         OverviewPageView.UpdateChart(_runtime.History, _runtime.ThermalGuard.CpuCutoffC, _runtime.ThermalGuard.GpuCutoffC);
+    }
+
+    private void RefreshDisplayViewState()
+    {
+        if (_runtime == null) return;
+        _vm.PowerBattery.UpdateDisplayPowerState(
+            _runtime.Coordinator.Settings.DisplayPower,
+            _runtime.LastDisplayState,
+            _runtime.LastPowerModeState,
+            _runtime.LastBrightnessState,
+            _runtime.LastDisplaySleepState,
+            _runtime.LastGpuRouting,
+            _runtime.LastDisplayActionStatus,
+            _runtime.IsScanningGpuRouting);
     }
 
     private void ShowToast(string msg)

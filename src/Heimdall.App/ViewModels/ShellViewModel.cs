@@ -11,7 +11,8 @@ public enum WorkstationPage
     Profiles,
     ThermalSafety,
     TelemetryLogs,
-    PowerBattery
+    PowerBattery,
+    Settings
 }
 
 public sealed class SetupPresetItemViewModel : ObservableObject
@@ -75,6 +76,8 @@ public sealed class ShellViewModel : ObservableObject
     private string _navGovBadgeText = "LOG";
     private string _navLogBadgeText = "IDLE";
     private string _navBattBadgeText = "--%";
+    private string _navSettingsBadgeText = "CFG";
+    private bool _navSettingsMuted;
     private bool _cutoffAlertVisible;
     private string _cutoffAlertText = string.Empty;
     private bool _cutoffFlashHigh;
@@ -98,6 +101,7 @@ public sealed class ShellViewModel : ObservableObject
     public ThermalSafetyViewModel ThermalSafety { get; }
     public TelemetryLogsViewModel TelemetryLogs { get; }
     public PowerBatteryViewModel PowerBattery { get; }
+    public SettingsViewModel Settings { get; }
 
     public WorkstationPage ActivePage
     {
@@ -115,6 +119,7 @@ public sealed class ShellViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsSafetyActive));
                 OnPropertyChanged(nameof(IsLogsActive));
                 OnPropertyChanged(nameof(IsPowerActive));
+                OnPropertyChanged(nameof(IsSettingsActive));
             }
         }
     }
@@ -124,6 +129,7 @@ public sealed class ShellViewModel : ObservableObject
     public bool IsSafetyActive => ActivePage == WorkstationPage.ThermalSafety;
     public bool IsLogsActive => ActivePage == WorkstationPage.TelemetryLogs;
     public bool IsPowerActive => ActivePage == WorkstationPage.PowerBattery;
+    public bool IsSettingsActive => ActivePage == WorkstationPage.Settings;
 
     public string ActivePageCode => ActivePage switch
     {
@@ -131,7 +137,8 @@ public sealed class ShellViewModel : ObservableObject
         WorkstationPage.Profiles => "02 // PROFILES & CURVES",
         WorkstationPage.ThermalSafety => "03 // THERMAL SAFETY",
         WorkstationPage.TelemetryLogs => "04 // TELEMETRY & LOGS",
-        WorkstationPage.PowerBattery => "05 // POWER & BATTERY",
+        WorkstationPage.PowerBattery => "05 // POWER & DISPLAY",
+        WorkstationPage.Settings => "06 // SETTINGS",
         _ => "01 // OVERVIEW"
     };
 
@@ -141,7 +148,8 @@ public sealed class ShellViewModel : ObservableObject
         WorkstationPage.Profiles => "Power Profiles, Safety Matrix & Fan Curve",
         WorkstationPage.ThermalSafety => "Temperature Governor, Ladder & Alarm Guard",
         WorkstationPage.TelemetryLogs => "Telemetry Logging, Event Marks & Forensics",
-        WorkstationPage.PowerBattery => "Battery Charge Stop & Managed Power Plan",
+        WorkstationPage.PowerBattery => "Battery, Display Refresh & Power Saving",
+        WorkstationPage.Settings => "Alerts, Startup, Hardware Gate & State",
         _ => "Overview"
     };
 
@@ -151,7 +159,8 @@ public sealed class ShellViewModel : ObservableObject
         WorkstationPage.Profiles => "Performance / Balanced / Cool / Efficiency profiles, 5×4 Fan×Power interlocks, read-only EC curve",
         WorkstationPage.ThermalSafety => "2-tier clamp, staged fan release ladder, latched cutoffs, and Sim Input bar",
         WorkstationPage.TelemetryLogs => "1 Hz CSV & governor logs, Ctrl+Shift+M marks, full-CSV cutoff scan, Event 41 forensics",
-        WorkstationPage.PowerBattery => "Charge stop limit (Policy=4), Heimdall AC/DC caps, dGPU sleep, companion apps",
+        WorkstationPage.PowerBattery => "Charge stop limit, refresh rate, Windows power mode, brightness, dGPU routing, managed plan",
+        WorkstationPage.Settings => "Per-alert sound toggles, tray behavior, Zero-UAC autostart, DMI/BIOS gate, and state folder",
         _ => string.Empty
     };
 
@@ -194,6 +203,8 @@ public sealed class ShellViewModel : ObservableObject
     public string NavGovBadgeText { get => _navGovBadgeText; set => SetProperty(ref _navGovBadgeText, value); }
     public string NavLogBadgeText { get => _navLogBadgeText; set => SetProperty(ref _navLogBadgeText, value); }
     public string NavBattBadgeText { get => _navBattBadgeText; set => SetProperty(ref _navBattBadgeText, value); }
+    public string NavSettingsBadgeText { get => _navSettingsBadgeText; set => SetProperty(ref _navSettingsBadgeText, value); }
+    public bool NavSettingsMuted { get => _navSettingsMuted; set => SetProperty(ref _navSettingsMuted, value); }
     public bool CutoffAlertVisible { get => _cutoffAlertVisible; set => SetProperty(ref _cutoffAlertVisible, value); }
     public string CutoffAlertText { get => _cutoffAlertText; set => SetProperty(ref _cutoffAlertText, value); }
     public bool CutoffFlashHigh { get => _cutoffFlashHigh; set => SetProperty(ref _cutoffFlashHigh, value); }
@@ -277,7 +288,18 @@ public sealed class ShellViewModel : ObservableObject
         Action? onAcceptBiosRisk = null,
         Action<string>? onApplySetup = null,
         Action<string>? onSaveSetup = null,
-        Action<string>? onDeleteSetup = null)
+        Action<string>? onDeleteSetup = null,
+        Action<int>? onSetRefreshRate = null,
+        Action<WindowsPowerModePreset>? onSetPowerMode = null,
+        Action<int>? onSetBrightness = null,
+        Action<int>? onSetBatterySleepSeconds = null,
+        Action<Func<DisplayPowerSavingSettings, DisplayPowerSavingSettings>, bool>? onUpdateDisplaySettings = null,
+        Action? onScanGpuRouting = null,
+        Action? onOpenGraphicsSettings = null,
+        Action? onRefreshDisplayState = null,
+        Action<Func<AlertAudioSettings, AlertAudioSettings>>? onUpdateAlertAudio = null,
+        Action<string>? onTestSound = null,
+        Action? onOpenStateFolder = null)
     {
         Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
         ThermalSafety = new ThermalSafetyViewModel(
@@ -290,7 +312,19 @@ public sealed class ShellViewModel : ObservableObject
         PowerBattery = new PowerBatteryViewModel(
             onSetChargeLimit, onToggleManagedPlan, onReclonePlan,
             onSelectBasePlan, onSetAutoReclaim, onApplyCpuCaps, onProbeClocks, onReclaimPlan,
-            onEnableAutostart, onDisableAutostart, onSetStartMinimized, onSetAutoArmOnLaunch, onResetBootLoopBreaker);
+            onSetRefreshRate, onSetPowerMode, onSetBrightness, onSetBatterySleepSeconds,
+            onUpdateDisplaySettings, onScanGpuRouting, onOpenGraphicsSettings, onRefreshDisplayState);
+        Settings = new SettingsViewModel(
+            onUpdateAlertAudio ?? (_ => { }),
+            onTestSound ?? (_ => { }),
+            onEnableAutostart ?? (() => { }),
+            onDisableAutostart ?? (() => { }),
+            onSetStartMinimized ?? (_ => { }),
+            onSetAutoArmOnLaunch ?? (_ => { }),
+            onResetBootLoopBreaker ?? (() => { }),
+            onAcceptBiosRisk ?? (() => { }),
+            onOpenStateFolder ?? (() => { }),
+            () => ActivePage = WorkstationPage.TelemetryLogs);
         ExitTestSessionCommand = new RelayCommand(onDeactivateTestSession);
         SelectPageCommand = new RelayCommand(p =>
         {
@@ -568,6 +602,16 @@ public sealed class ShellViewModel : ObservableObject
         PowerBattery.UpdateFromPureState(
             snap, settings, canWriteHardware, isGovernorArmed, managingPlan,
             forceSyncCapInputs: forceSyncSafetyInputs);
+        Settings.UpdateFromSettingsAndTelemetry(
+            settings.AlertAudio,
+            snap,
+            isAdmin,
+            hardwareCompat,
+            string.IsNullOrWhiteSpace(hotkeyDisplayLabel) ? "Ctrl+Shift+M" : hotkeyDisplayLabel,
+            hotkeyRegistered);
+        NavSettingsMuted = settings.AlertAudio.HasAnyMutedAudio;
+        NavSettingsBadgeText = NavSettingsMuted ? "MUTE" : "CFG";
+        TrayBehaviorIndex = settings.AlertAudio.TrayBehaviorIndex;
         HasAnyActiveOverride =
             hasOwnedOverride ||
             isGovernorArmed ||
@@ -581,6 +625,12 @@ public sealed class ShellViewModel : ObservableObject
     private void SyncSetupPresets(AppSettingsV2 settings, bool isGovernorArmed, bool csvLogging, bool govLogging)
     {
         List<SetupPreset> list = SetupPresetCatalog.SanitizeList(settings.Setups);
+        int? curHz = PowerBattery.CurrentRefreshRateHz > 0 ? PowerBattery.CurrentRefreshRateHz : null;
+        WindowsPowerModePreset? curPm = PowerBattery.IsWinModeEfficiency
+            ? WindowsPowerModePreset.BestPowerEfficiency
+            : (PowerBattery.IsWinModeBalanced
+                ? WindowsPowerModePreset.Balanced
+                : (PowerBattery.IsWinModePerformance ? WindowsPowerModePreset.BestPerformance : null));
         string? activeId = SetupPresetCatalog.FindMatchingSetupId(
             list,
             settings.SelectedPowerProfile,
@@ -590,7 +640,9 @@ public sealed class ShellViewModel : ObservableObject
             isGovernorArmed,
             settings.FanReleaseLadder.Enabled,
             csvLogging,
-            govLogging);
+            govLogging,
+            curHz,
+            curPm);
 
         bool idsMatch = SetupPresets.Count == list.Count;
         if (idsMatch)

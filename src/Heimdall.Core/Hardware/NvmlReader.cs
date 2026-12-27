@@ -64,8 +64,104 @@ public sealed class NvmlReader : IDisposable
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetCurrentClocksEventReasons")]
     private static extern int NvmlDeviceGetCurrentClocksEventReasons(IntPtr device, out ulong clocksEventReasons);
 
+    private const int NvmlErrorInsufficientSize = 7;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlProcessInfoV2
+    {
+        public uint Pid;
+        public ulong UsedGpuMemory;
+        public uint GpuInstanceId;
+        public uint ComputeInstanceId;
+    }
+
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetCurrentClocksThrottleReasons")]
     private static extern int NvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
+
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetGraphicsRunningProcesses_v3")]
+    private static extern int NvmlDeviceGetGraphicsRunningProcessesV3(IntPtr device, ref uint infoCount, [Out] NvmlProcessInfoV2[]? infos);
+
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetGraphicsRunningProcesses_v2")]
+    private static extern int NvmlDeviceGetGraphicsRunningProcessesV2(IntPtr device, ref uint infoCount, [Out] NvmlProcessInfoV2[]? infos);
+
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetComputeRunningProcesses_v3")]
+    private static extern int NvmlDeviceGetComputeRunningProcessesV3(IntPtr device, ref uint infoCount, [Out] NvmlProcessInfoV2[]? infos);
+
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetComputeRunningProcesses_v2")]
+    private static extern int NvmlDeviceGetComputeRunningProcessesV2(IntPtr device, ref uint infoCount, [Out] NvmlProcessInfoV2[]? infos);
+
+    /// <summary>
+    /// Strictly read-only query of PIDs holding graphics or compute contexts on the NVIDIA dGPU.
+    /// Returns PID -> used GPU memory in MB (0 when unavailable under WDDM).
+    /// </summary>
+    public Dictionary<int, long> GetRunningProcessPids()
+    {
+        var result = new Dictionary<int, long>();
+        if (_disposed || !EnsureInitialized())
+            return result;
+
+        CollectRunningProcesses(isGraphics: true, result);
+        CollectRunningProcesses(isGraphics: false, result);
+        return result;
+    }
+
+    private void CollectRunningProcesses(bool isGraphics, Dictionary<int, long> target)
+    {
+        uint count = 32;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            var buf = new NvmlProcessInfoV2[count];
+            int rc;
+            try
+            {
+                rc = isGraphics
+                    ? NvmlDeviceGetGraphicsRunningProcessesV3(_device, ref count, buf)
+                    : NvmlDeviceGetComputeRunningProcessesV3(_device, ref count, buf);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                try
+                {
+                    rc = isGraphics
+                        ? NvmlDeviceGetGraphicsRunningProcessesV2(_device, ref count, buf)
+                        : NvmlDeviceGetComputeRunningProcessesV2(_device, ref count, buf);
+                }
+                catch
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                return;
+            }
+
+            if (rc == NvmlErrorInsufficientSize)
+            {
+                count = Math.Min(Math.Max(count * 2, 64u), 512u);
+                continue;
+            }
+
+            if (rc != NvmlSuccess)
+                return;
+
+            int n = (int)Math.Min(count, (uint)buf.Length);
+            for (int i = 0; i < n; i++)
+            {
+                uint pid = buf[i].Pid;
+                if (pid == 0 || pid > int.MaxValue) continue;
+                ulong rawMem = buf[i].UsedGpuMemory;
+                // NVML_VALUE_NOT_AVAILABLE is ulong.MaxValue under WDDM shared contexts.
+                long mb = rawMem == ulong.MaxValue || rawMem > (1024UL * 1024UL * 1024UL * 256UL)
+                    ? 0
+                    : (long)(rawMem / (1024UL * 1024UL));
+                int intPid = (int)pid;
+                if (!target.TryGetValue(intPid, out long prev) || mb > prev)
+                    target[intPid] = mb;
+            }
+            return;
+        }
+    }
 
     public GpuTelemetry ReadSnapshot()
     {

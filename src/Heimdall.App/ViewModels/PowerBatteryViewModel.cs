@@ -6,8 +6,18 @@ using Heimdall.Core.Services;
 
 namespace Heimdall.App.ViewModels;
 
+public sealed class RefreshRateOptionViewModel : ObservableObject
+{
+    private bool _isCurrent;
+    public int Hz { get; init; }
+    public string Label => $"{Hz} Hz";
+    public bool IsCurrent { get => _isCurrent; set => SetProperty(ref _isCurrent, value); }
+}
+
+public sealed record GpuWakeProcessViewModel(int Pid, string Name, string MemoryText);
+
 /// <summary>
-/// Pure view-state model for Page 05 (Power &amp; Battery).
+/// Pure view-state model for Page 05 (Power &amp; Display).
 /// Contains zero hardware logic; all plan/cap/charge writes route strictly through AppCoordinator.
 /// </summary>
 public sealed class PowerBatteryViewModel : ObservableObject
@@ -20,12 +30,15 @@ public sealed class PowerBatteryViewModel : ObservableObject
     private readonly Action<bool> _onSetAutoReclaim;
     private readonly Action<int, int, int, int> _onApplyCpuCaps;
     private readonly Action _onProbeClocks;
-    private readonly Action _onEnableAutostart;
-    private readonly Action _onDisableAutostart;
-    private readonly Action<bool> _onSetStartMinimized;
-    private readonly Action<bool> _onSetAutoArmOnLaunch;
-    private readonly Action _onResetBootLoopBreaker;
-    private bool _suppressStage7bCallbacks;
+    private readonly Action<int> _onSetRefreshRate;
+    private readonly Action<WindowsPowerModePreset> _onSetPowerMode;
+    private readonly Action<int> _onSetBrightness;
+    private readonly Action<int> _onSetBatterySleepSeconds;
+    private readonly Action<Func<DisplayPowerSavingSettings, DisplayPowerSavingSettings>, bool> _onUpdateDisplaySettings;
+    private readonly Action _onScanGpuRouting;
+    private readonly Action _onOpenGraphicsSettings;
+    private readonly Action _onRefreshDisplayState;
+    private bool _suppressDisplayCallbacks;
 
     private bool _isAdmin;
     private bool _isGovernorArmed;
@@ -75,21 +88,39 @@ public sealed class PowerBatteryViewModel : ObservableObject
     private bool _hasCapsValidationError;
     private bool _hasExternalPlanDrift;
 
-    // 05.4 Startup, Zero-UAC Autostart & Boot Recovery (Stage 7b)
-    private bool _isInstallPathSecure;
-    private string _installPathBadgeText = "PORTABLE / LOCKED";
-    private string _installSecurityMessage = "Checking install path ACL...";
-    private bool _autostartTaskInstalled;
-    private string _autostartStatusText = "Checking Task Scheduler...";
-    private bool _startMinimizedChecked = true;
-    private bool _autoArmOnLaunchChecked;
-    private bool _bootLoopBreakerTripped;
-    private string _autoArmStatusText = "Auto-arm OFF (manual arm required each launch).";
-    private string _bootRecoveryStatusText = "Pending startup check...";
+    // 05.2 Display & Power Saving
+    private string _displayCurrentText = "Checking display mode...";
+    private int _currentRefreshRateHz;
+    private bool _autoSwitchRefreshRate;
+    private int _acRefreshRateHz = 165;
+    private int _batteryRefreshRateHz = 60;
+    private string _currentWindowsPowerModeText = "Checking...";
+    private bool _isWinModeEfficiency;
+    private bool _isWinModeBalanced;
+    private bool _isWinModePerformance;
+    private bool _autoSwitchWindowsPowerMode;
+    private int _acPowerModeIndex = 1;
+    private int _batteryPowerModeIndex;
+    private bool _brightnessAvailable;
+    private string _currentBrightnessText = "--%";
+    private int _brightnessInputPercent = 50;
+    private bool _autoDimOnBattery;
+    private int _batteryBrightnessPercent = 35;
+    private bool _applyBatteryDisplaySleep;
+    private int _batteryDisplaySleepMinutes = 5;
+    private string _displaySleepReadoutText = "AC: -- · DC: --";
+    private string _displayActionStatusText = "Ready — refresh rate, power mode, brightness & sleep run asynchronously.";
+    private string _gpuRoutingModeLabel = "Checking...";
+    private string _gpuRoutingStatusText = "Click Scan dGPU Apps to inspect active RTX clients.";
+    private string _gpuRoutingMuxNote = GpuRoutingInspector.DefaultMuxSafetyNote;
+    private bool _isScanningGpuRouting;
 
     public ObservableCollection<string> BasePlanOptions { get; } = [];
+    public ObservableCollection<RefreshRateOptionViewModel> RefreshRateOptions { get; } = [];
+    public ObservableCollection<int> SupportedRefreshRateChoices { get; } = [60, 165];
+    public ObservableCollection<GpuWakeProcessViewModel> GpuWakeProcesses { get; } = [];
 
-    public bool IsAdmin { get => _isAdmin; set { if (SetProperty(ref _isAdmin, value)) { OnPropertyChanged(nameof(CanWriteHardware)); OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); OnPropertyChanged(nameof(CanEnableAutostart)); OnPropertyChanged(nameof(CanDisableAutostart)); } } }
+    public bool IsAdmin { get => _isAdmin; set { if (SetProperty(ref _isAdmin, value)) { OnPropertyChanged(nameof(CanWriteHardware)); OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); } } }
     public bool CanWriteHardware => IsAdmin;
     public bool IsGovernorArmed { get => _isGovernorArmed; set { if (SetProperty(ref _isGovernorArmed, value)) { OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); } } }
     public bool ManagingPlan { get => _managingPlan; set { if (SetProperty(ref _managingPlan, value)) OnPropertyChanged(nameof(ManagePlanButtonText)); } }
@@ -154,38 +185,143 @@ public sealed class PowerBatteryViewModel : ObservableObject
     public bool HasCapsValidationError { get => _hasCapsValidationError; set => SetProperty(ref _hasCapsValidationError, value); }
     public bool HasExternalPlanDrift { get => _hasExternalPlanDrift; set => SetProperty(ref _hasExternalPlanDrift, value); }
 
-    public bool IsInstallPathSecure { get => _isInstallPathSecure; set { if (SetProperty(ref _isInstallPathSecure, value)) OnPropertyChanged(nameof(CanEnableAutostart)); } }
-    public bool CanEnableAutostart => IsAdmin && IsInstallPathSecure;
-    public bool CanDisableAutostart => IsAdmin;
-    public string InstallPathBadgeText { get => _installPathBadgeText; set => SetProperty(ref _installPathBadgeText, value); }
-    public string InstallSecurityMessage { get => _installSecurityMessage; set => SetProperty(ref _installSecurityMessage, value); }
-    public bool AutostartTaskInstalled { get => _autostartTaskInstalled; set => SetProperty(ref _autostartTaskInstalled, value); }
-    public string AutostartStatusText { get => _autostartStatusText; set => SetProperty(ref _autostartStatusText, value); }
-    public bool StartMinimizedChecked
+    public string DisplayCurrentText { get => _displayCurrentText; set => SetProperty(ref _displayCurrentText, value); }
+    public int CurrentRefreshRateHz { get => _currentRefreshRateHz; set => SetProperty(ref _currentRefreshRateHz, value); }
+    public bool AutoSwitchRefreshRate
     {
-        get => _startMinimizedChecked;
+        get => _autoSwitchRefreshRate;
         set
         {
-            if (SetProperty(ref _startMinimizedChecked, value) && !_suppressStage7bCallbacks)
-                _onSetStartMinimized(value);
+            if (SetProperty(ref _autoSwitchRefreshRate, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { AutoSwitchRefreshRate = value }, value);
         }
     }
-    public bool AutoArmOnLaunchChecked
+    public int AcRefreshRateHz
     {
-        get => _autoArmOnLaunchChecked;
+        get => _acRefreshRateHz;
         set
         {
-            if (SetProperty(ref _autoArmOnLaunchChecked, value) && !_suppressStage7bCallbacks)
-                _onSetAutoArmOnLaunch(value);
+            if (SetProperty(ref _acRefreshRateHz, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { AcRefreshRateHz = value }, AutoSwitchRefreshRate);
         }
     }
-    public bool BootLoopBreakerTripped { get => _bootLoopBreakerTripped; set => SetProperty(ref _bootLoopBreakerTripped, value); }
-    public string AutoArmStatusText { get => _autoArmStatusText; set => SetProperty(ref _autoArmStatusText, value); }
-    public string BootRecoveryStatusText { get => _bootRecoveryStatusText; set => SetProperty(ref _bootRecoveryStatusText, value); }
+    public int BatteryRefreshRateHz
+    {
+        get => _batteryRefreshRateHz;
+        set
+        {
+            if (SetProperty(ref _batteryRefreshRateHz, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { BatteryRefreshRateHz = value }, AutoSwitchRefreshRate);
+        }
+    }
 
-    public ICommand EnableAutostartCommand { get; }
-    public ICommand DisableAutostartCommand { get; }
-    public ICommand ResetBootLoopBreakerCommand { get; }
+    public string CurrentWindowsPowerModeText { get => _currentWindowsPowerModeText; set => SetProperty(ref _currentWindowsPowerModeText, value); }
+    public bool IsWinModeEfficiency { get => _isWinModeEfficiency; set => SetProperty(ref _isWinModeEfficiency, value); }
+    public bool IsWinModeBalanced { get => _isWinModeBalanced; set => SetProperty(ref _isWinModeBalanced, value); }
+    public bool IsWinModePerformance { get => _isWinModePerformance; set => SetProperty(ref _isWinModePerformance, value); }
+    public bool AutoSwitchWindowsPowerMode
+    {
+        get => _autoSwitchWindowsPowerMode;
+        set
+        {
+            if (SetProperty(ref _autoSwitchWindowsPowerMode, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { AutoSwitchWindowsPowerMode = value }, value);
+        }
+    }
+    public int AcPowerModeIndex
+    {
+        get => _acPowerModeIndex;
+        set
+        {
+            int c = Math.Clamp(value, 0, 2);
+            if (SetProperty(ref _acPowerModeIndex, c) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { AcPowerMode = (WindowsPowerModePreset)c }, AutoSwitchWindowsPowerMode);
+        }
+    }
+    public int BatteryPowerModeIndex
+    {
+        get => _batteryPowerModeIndex;
+        set
+        {
+            int c = Math.Clamp(value, 0, 2);
+            if (SetProperty(ref _batteryPowerModeIndex, c) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { BatteryPowerMode = (WindowsPowerModePreset)c }, AutoSwitchWindowsPowerMode);
+        }
+    }
+
+    public bool BrightnessAvailable { get => _brightnessAvailable; set => SetProperty(ref _brightnessAvailable, value); }
+    public string CurrentBrightnessText { get => _currentBrightnessText; set => SetProperty(ref _currentBrightnessText, value); }
+    public int BrightnessInputPercent
+    {
+        get => _brightnessInputPercent;
+        set
+        {
+            int c = Math.Clamp(value, 0, 100);
+            if (SetProperty(ref _brightnessInputPercent, c))
+                OnPropertyChanged(nameof(BrightnessInputLabel));
+        }
+    }
+    public string BrightnessInputLabel => $"{BrightnessInputPercent}%";
+    public bool AutoDimOnBattery
+    {
+        get => _autoDimOnBattery;
+        set
+        {
+            if (SetProperty(ref _autoDimOnBattery, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { AutoDimOnBattery = value }, false);
+        }
+    }
+    public int BatteryBrightnessPercent
+    {
+        get => _batteryBrightnessPercent;
+        set
+        {
+            int c = Math.Clamp(value, 10, 100);
+            if (SetProperty(ref _batteryBrightnessPercent, c))
+            {
+                OnPropertyChanged(nameof(BatteryBrightnessLabel));
+                if (!_suppressDisplayCallbacks)
+                    _onUpdateDisplaySettings(d => d with { BatteryBrightnessPercent = c }, false);
+            }
+        }
+    }
+    public string BatteryBrightnessLabel => $"{BatteryBrightnessPercent}%";
+
+    public bool ApplyBatteryDisplaySleep
+    {
+        get => _applyBatteryDisplaySleep;
+        set
+        {
+            if (SetProperty(ref _applyBatteryDisplaySleep, value) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { ApplyBatteryDisplaySleepTimeout = value }, value);
+        }
+    }
+    public int BatteryDisplaySleepMinutes
+    {
+        get => _batteryDisplaySleepMinutes;
+        set
+        {
+            int c = Math.Clamp(value, 1, 60);
+            if (SetProperty(ref _batteryDisplaySleepMinutes, c) && !_suppressDisplayCallbacks)
+                _onUpdateDisplaySettings(d => d with { BatteryDisplaySleepSeconds = c * 60 }, ApplyBatteryDisplaySleep);
+        }
+    }
+    public string DisplaySleepReadoutText { get => _displaySleepReadoutText; set => SetProperty(ref _displaySleepReadoutText, value); }
+    public string DisplayActionStatusText { get => _displayActionStatusText; set => SetProperty(ref _displayActionStatusText, value); }
+
+    public string GpuRoutingModeLabel { get => _gpuRoutingModeLabel; set => SetProperty(ref _gpuRoutingModeLabel, value); }
+    public string GpuRoutingStatusText { get => _gpuRoutingStatusText; set => SetProperty(ref _gpuRoutingStatusText, value); }
+    public string GpuRoutingMuxNote { get => _gpuRoutingMuxNote; set => SetProperty(ref _gpuRoutingMuxNote, value); }
+    public bool IsScanningGpuRouting { get => _isScanningGpuRouting; set => SetProperty(ref _isScanningGpuRouting, value); }
+    public bool HasGpuWakeProcesses => GpuWakeProcesses.Count > 0;
+
+    public ICommand SetRefreshRateCommand { get; }
+    public ICommand SetWindowsPowerModeCommand { get; }
+    public ICommand ApplyBrightnessCommand { get; }
+    public ICommand SetBatterySleepPresetCommand { get; }
+    public ICommand ScanGpuRoutingCommand { get; }
+    public ICommand OpenGraphicsSettingsCommand { get; }
+    public ICommand RefreshDisplayCommand { get; }
 
     public ICommand SetHealth60Command { get; }
     public ICommand SetBalanced80Command { get; }
@@ -206,11 +342,14 @@ public sealed class PowerBatteryViewModel : ObservableObject
         Action<int, int, int, int> onApplyCpuCaps,
         Action onProbeClocks,
         Action? onReclaimPlan = null,
-        Action? onEnableAutostart = null,
-        Action? onDisableAutostart = null,
-        Action<bool>? onSetStartMinimized = null,
-        Action<bool>? onSetAutoArmOnLaunch = null,
-        Action? onResetBootLoopBreaker = null)
+        Action<int>? onSetRefreshRate = null,
+        Action<WindowsPowerModePreset>? onSetPowerMode = null,
+        Action<int>? onSetBrightness = null,
+        Action<int>? onSetBatterySleepSeconds = null,
+        Action<Func<DisplayPowerSavingSettings, DisplayPowerSavingSettings>, bool>? onUpdateDisplaySettings = null,
+        Action? onScanGpuRouting = null,
+        Action? onOpenGraphicsSettings = null,
+        Action? onRefreshDisplayState = null)
     {
         _onSetChargeLimit = onSetChargeLimit;
         _onToggleManagedPlan = onToggleManagedPlan;
@@ -220,11 +359,14 @@ public sealed class PowerBatteryViewModel : ObservableObject
         _onSetAutoReclaim = onSetAutoReclaim;
         _onApplyCpuCaps = onApplyCpuCaps;
         _onProbeClocks = onProbeClocks;
-        _onEnableAutostart = onEnableAutostart ?? (() => { });
-        _onDisableAutostart = onDisableAutostart ?? (() => { });
-        _onSetStartMinimized = onSetStartMinimized ?? (_ => { });
-        _onSetAutoArmOnLaunch = onSetAutoArmOnLaunch ?? (_ => { });
-        _onResetBootLoopBreaker = onResetBootLoopBreaker ?? (() => { });
+        _onSetRefreshRate = onSetRefreshRate ?? (_ => { });
+        _onSetPowerMode = onSetPowerMode ?? (_ => { });
+        _onSetBrightness = onSetBrightness ?? (_ => { });
+        _onSetBatterySleepSeconds = onSetBatterySleepSeconds ?? (_ => { });
+        _onUpdateDisplaySettings = onUpdateDisplaySettings ?? ((_, _) => { });
+        _onScanGpuRouting = onScanGpuRouting ?? (() => { });
+        _onOpenGraphicsSettings = onOpenGraphicsSettings ?? (() => { });
+        _onRefreshDisplayState = onRefreshDisplayState ?? (() => { });
 
         SetHealth60Command = new RelayCommand(() => _onSetChargeLimit(60));
         SetBalanced80Command = new RelayCommand(() => _onSetChargeLimit(80));
@@ -235,39 +377,148 @@ public sealed class PowerBatteryViewModel : ObservableObject
         ReclaimPlanCommand = new RelayCommand(_onReclaimPlan);
         ApplyCapsCommand = new RelayCommand(SubmitCapsFromUi);
         ProbeClocksCommand = new RelayCommand(_onProbeClocks);
-        EnableAutostartCommand = new RelayCommand(_onEnableAutostart);
-        DisableAutostartCommand = new RelayCommand(_onDisableAutostart);
-        ResetBootLoopBreakerCommand = new RelayCommand(_onResetBootLoopBreaker);
+        SetRefreshRateCommand = new RelayCommand(p =>
+        {
+            if (p is int hz) _onSetRefreshRate(hz);
+            else if (p is string s && int.TryParse(s, out int parsed)) _onSetRefreshRate(parsed);
+        });
+        SetWindowsPowerModeCommand = new RelayCommand(p =>
+        {
+            if (p is WindowsPowerModePreset mode) _onSetPowerMode(mode);
+            else if (p is string s && Enum.TryParse<WindowsPowerModePreset>(s, true, out WindowsPowerModePreset parsed)) _onSetPowerMode(parsed);
+        });
+        ApplyBrightnessCommand = new RelayCommand(() => _onSetBrightness(BrightnessInputPercent));
+        SetBatterySleepPresetCommand = new RelayCommand(p =>
+        {
+            if (p is string s && int.TryParse(s, out int sec))
+            {
+                _suppressDisplayCallbacks = true;
+                BatteryDisplaySleepMinutes = Math.Clamp(sec / 60, 1, 60);
+                _suppressDisplayCallbacks = false;
+                _onSetBatterySleepSeconds(sec);
+            }
+        });
+        ScanGpuRoutingCommand = new RelayCommand(_onScanGpuRouting);
+        OpenGraphicsSettingsCommand = new RelayCommand(_onOpenGraphicsSettings);
+        RefreshDisplayCommand = new RelayCommand(_onRefreshDisplayState);
     }
 
-    public void UpdateStage7bState(
-        bool isInstallPathSecure,
-        string installSecurityMessage,
-        bool autostartInstalled,
-        string autostartStatusText,
-        bool startMinimized,
-        bool autoArmOnLaunch,
-        bool bootLoopBreakerTripped,
-        string autoArmStatusText,
-        string bootRecoveryStatusText)
+    public void UpdateDisplayPowerState(
+        DisplayPowerSavingSettings dp,
+        DisplayRefreshState? display,
+        WindowsPowerModeState? powerMode,
+        BrightnessState? brightness,
+        DisplaySleepState? sleep,
+        GpuRoutingSnapshot? gpuRouting,
+        string? statusText,
+        bool isScanningGpu)
     {
-        _suppressStage7bCallbacks = true;
+        _suppressDisplayCallbacks = true;
         try
         {
-            IsInstallPathSecure = isInstallPathSecure;
-            InstallPathBadgeText = isInstallPathSecure ? "SECURE %PROGRAMFILES%" : "PORTABLE / LOCKED";
-            InstallSecurityMessage = installSecurityMessage;
-            AutostartTaskInstalled = autostartInstalled;
-            AutostartStatusText = autostartStatusText;
-            StartMinimizedChecked = startMinimized;
-            AutoArmOnLaunchChecked = autoArmOnLaunch;
-            BootLoopBreakerTripped = bootLoopBreakerTripped;
-            AutoArmStatusText = autoArmStatusText;
-            BootRecoveryStatusText = bootRecoveryStatusText;
+            DisplayPowerSavingSettings safe = (dp ?? new DisplayPowerSavingSettings()).Sanitize();
+            AutoSwitchRefreshRate = safe.AutoSwitchRefreshRate;
+            AutoSwitchWindowsPowerMode = safe.AutoSwitchWindowsPowerMode;
+            AcPowerModeIndex = (int)safe.AcPowerMode;
+            BatteryPowerModeIndex = (int)safe.BatteryPowerMode;
+            AutoDimOnBattery = safe.AutoDimOnBattery;
+            BatteryBrightnessPercent = safe.BatteryBrightnessPercent;
+            ApplyBatteryDisplaySleep = safe.ApplyBatteryDisplaySleepTimeout;
+            BatteryDisplaySleepMinutes = Math.Clamp(safe.BatteryDisplaySleepSeconds / 60, 1, 60);
+
+            if (display is { IsAvailable: true })
+            {
+                DisplayCurrentText = $"{display.Width}×{display.Height} @ {display.CurrentHz} Hz";
+                CurrentRefreshRateHz = display.CurrentHz;
+                bool ratesChanged = RefreshRateOptions.Count != display.SupportedRatesHz.Count ||
+                                    !RefreshRateOptions.Select(o => o.Hz).SequenceEqual(display.SupportedRatesHz);
+                if (ratesChanged && display.SupportedRatesHz.Count > 0)
+                {
+                    RefreshRateOptions.Clear();
+                    foreach (int hz in display.SupportedRatesHz)
+                    {
+                        if (!SupportedRefreshRateChoices.Contains(hz))
+                            SupportedRefreshRateChoices.Add(hz);
+                        RefreshRateOptions.Add(new RefreshRateOptionViewModel { Hz = hz, IsCurrent = hz == display.CurrentHz });
+                    }
+                }
+                else
+                {
+                    foreach (RefreshRateOptionViewModel opt in RefreshRateOptions)
+                        opt.IsCurrent = opt.Hz == display.CurrentHz;
+                }
+            }
+            else if (display != null)
+            {
+                DisplayCurrentText = $"Unavailable ({display.Error ?? "no display"})";
+            }
+
+            if (!SupportedRefreshRateChoices.Contains(safe.AcRefreshRateHz))
+                SupportedRefreshRateChoices.Add(safe.AcRefreshRateHz);
+            if (!SupportedRefreshRateChoices.Contains(safe.BatteryRefreshRateHz))
+                SupportedRefreshRateChoices.Add(safe.BatteryRefreshRateHz);
+            _acRefreshRateHz = safe.AcRefreshRateHz;
+            _batteryRefreshRateHz = safe.BatteryRefreshRateHz;
+            OnPropertyChanged(nameof(AcRefreshRateHz));
+            OnPropertyChanged(nameof(BatteryRefreshRateHz));
+
+            if (powerMode is { IsAvailable: true })
+            {
+                CurrentWindowsPowerModeText = powerMode.DisplayName;
+                IsWinModeEfficiency = powerMode.CurrentMode == WindowsPowerModePreset.BestPowerEfficiency;
+                IsWinModeBalanced = powerMode.CurrentMode == WindowsPowerModePreset.Balanced;
+                IsWinModePerformance = powerMode.CurrentMode == WindowsPowerModePreset.BestPerformance;
+            }
+            else if (powerMode != null)
+            {
+                CurrentWindowsPowerModeText = $"Unavailable ({powerMode.Error ?? "error"})";
+                IsWinModeEfficiency = false;
+                IsWinModeBalanced = false;
+                IsWinModePerformance = false;
+            }
+
+            if (brightness is { IsAvailable: true, CurrentPercent: int bp })
+            {
+                BrightnessAvailable = true;
+                CurrentBrightnessText = $"{bp}%";
+                BrightnessInputPercent = bp;
+            }
+            else if (brightness != null)
+            {
+                BrightnessAvailable = false;
+                CurrentBrightnessText = "N/A";
+            }
+
+            if (sleep is { IsAvailable: true })
+            {
+                string acStr = sleep.AcSeconds.HasValue ? $"{sleep.AcSeconds.Value / 60}m" : "--";
+                string dcStr = sleep.DcSeconds.HasValue ? $"{sleep.DcSeconds.Value / 60}m" : "--";
+                DisplaySleepReadoutText = $"AC: {acStr} · DC: {dcStr}";
+            }
+
+            IsScanningGpuRouting = isScanningGpu;
+            if (gpuRouting != null)
+            {
+                GpuRoutingModeLabel = gpuRouting.ModeLabel;
+                GpuRoutingStatusText = gpuRouting.StatusSummary;
+                GpuRoutingMuxNote = gpuRouting.MuxSafetyNote;
+                GpuWakeProcesses.Clear();
+                foreach (GpuWakeProcess proc in gpuRouting.ActiveProcesses)
+                {
+                    GpuWakeProcesses.Add(new GpuWakeProcessViewModel(
+                        proc.Pid,
+                        proc.Name,
+                        proc.UsedGpuMemoryMb > 0 ? $"{proc.UsedGpuMemoryMb} MB" : "WDDM"));
+                }
+                OnPropertyChanged(nameof(HasGpuWakeProcesses));
+            }
+
+            if (!string.IsNullOrWhiteSpace(statusText))
+                DisplayActionStatusText = statusText;
         }
         finally
         {
-            _suppressStage7bCallbacks = false;
+            _suppressDisplayCallbacks = false;
         }
     }
 

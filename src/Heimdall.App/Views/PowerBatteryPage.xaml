@@ -20,7 +20,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- 05.1 Battery Charge Limit (EC Persistent) -->
-            <Border Grid.Column="0" Style="{StaticResource BpCardBorder}" Padding="12" VerticalAlignment="Stretch">
+            <Border Grid.Column="0" Grid.ColumnSpan="3" Style="{StaticResource BpCardBorder}" Padding="12" VerticalAlignment="Stretch">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,8">
                         <Border DockPanel.Dock="Right" Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="6,2">
@@ -101,65 +101,288 @@
                     </Border>
                 </StackPanel>
             </Border>
-
-            <!-- 05.2 Power Diagnostics & Live Clocks -->
-            <Border Grid.Column="2" Style="{StaticResource BpCardBorder}" Padding="12" VerticalAlignment="Stretch">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" Content="Probe Clocks" Style="{StaticResource BpPrimaryButton}" Command="{Binding ProbeClocksCommand}" Padding="9,3" FontSize="10" />
-                        <TextBlock Text="05.2 // POWER DIAGNOSTICS &amp; CLOCKS" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
-                    </DockPanel>
-
-                    <!-- AC Drain Status -->
-                    <Border BorderThickness="1.5" Padding="7,4" Margin="0,0,0,6">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
-                                <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding AcDrainSuspectedFlip}" Value="True">
-                                        <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding AcDrainAlert}" Value="True">
-                                        <Setter Property="Background" Value="{StaticResource BpFaultBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource BpFaultBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="{Binding AcDrainBadgeText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" TextWrapping="Wrap" />
-                    </Border>
-
-                    <!-- dGPU + Companion Apps -->
-                    <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="7,5" Margin="0,0,0,6">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,3">
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding DgpuStateBadgeText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" />
-                                <TextBlock Text="dGPU State:" Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" />
-                            </DockPanel>
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" FontSize="9" FontWeight="Bold" Style="{StaticResource BpMonoText}">
-                                    <Run Text="GCC: " /><Run Text="{Binding GccStatusText, Mode=OneWay}" />
-                                    <Run Text=" · APP: " /><Run Text="{Binding AutoPlanStatusText, Mode=OneWay}" />
-                                    <Run Text=" · AB: " /><Run Text="{Binding AfterburnerStatusText, Mode=OneWay}" />
-                                </TextBlock>
-                                <TextBlock Text="Companions:" Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Live Clocks + Probe Output -->
-                    <TextBlock Text="{Binding ActiveCapsReadoutText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,2" />
-                    <TextBlock Text="{Binding LiveClocksText}" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
-                    <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="6,5">
-                        <TextBlock Text="{Binding ClockProbeResultText}" Style="{StaticResource BpMonoText}" FontSize="9" TextWrapping="Wrap" />
-                    </Border>
-                </StackPanel>
-            </Border>
         </Grid>
 
-        <!-- Row 2: 05.3 Managed Power Plan (Single Writer via AppCoordinator) -->
+        <!-- Row 2: 05.2 Display & Power Saving (Async User-Mode APIs) -->
+        <Border Style="{StaticResource BpCardBorder}" Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource BpSecondaryButton}" Command="{Binding RefreshDisplayCommand}" Padding="9,3" FontSize="9.5" />
+                    <TextBlock Text="05.2 // DISPLAY &amp; POWER SAVING" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.1*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Column: Refresh Rate + Windows Power Mode -->
+                    <StackPanel Grid.Column="0">
+                        <!-- Refresh Rate -->
+                        <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="9,7" Margin="0,0,0,8">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding DisplayCurrentText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="9.5" FontWeight="Bold" />
+                                    <TextBlock Text="REFRESH RATE" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" />
+                                </DockPanel>
+
+                                <ItemsControl ItemsSource="{Binding RefreshRateOptions}" Margin="0,0,0,6">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding Label}"
+                                                    Command="{Binding DataContext.SetRefreshRateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Hz}"
+                                                    Padding="10,4" FontSize="10" Margin="0,0,6,0">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource BpSecondaryButton}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource BpCobaltBrush}" />
+                                                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                                                <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="AC:" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,3,0" />
+                                        <ComboBox ItemsSource="{Binding SupportedRefreshRateChoices}" SelectedItem="{Binding AcRefreshRateHz, Mode=TwoWay}"
+                                                  FontFamily="Cascadia Mono, Consolas" FontSize="9" Width="56" Margin="0,0,6,0" />
+                                        <TextBlock Text="DC:" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,3,0" />
+                                        <ComboBox ItemsSource="{Binding SupportedRefreshRateChoices}" SelectedItem="{Binding BatteryRefreshRateHz, Mode=TwoWay}"
+                                                  FontFamily="Cascadia Mono, Consolas" FontSize="9" Width="56" />
+                                    </StackPanel>
+                                    <CheckBox Content="Auto AC/Battery" IsChecked="{Binding AutoSwitchRefreshRate, Mode=TwoWay}"
+                                              FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Windows Power Mode -->
+                        <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="9,7">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding CurrentWindowsPowerModeText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="9" FontWeight="Bold" />
+                                    <TextBlock Text="WINDOWS POWER MODE" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" />
+                                </DockPanel>
+
+                                <UniformGrid Columns="3" Margin="0,0,0,6">
+                                    <Button Content="Efficiency" Command="{Binding SetWindowsPowerModeCommand}" CommandParameter="BestPowerEfficiency" Margin="0,0,3,0" Padding="4,4" FontSize="9.5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource BpSecondaryButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWinModeEfficiency}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource BpCobaltBrush}" />
+                                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Balanced" Command="{Binding SetWindowsPowerModeCommand}" CommandParameter="Balanced" Margin="1.5,0,1.5,0" Padding="4,4" FontSize="9.5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource BpSecondaryButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWinModeBalanced}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource BpCobaltBrush}" />
+                                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Best Perf" Command="{Binding SetWindowsPowerModeCommand}" CommandParameter="BestPerformance" Margin="3,0,0,0" Padding="4,4" FontSize="9.5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource BpSecondaryButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWinModePerformance}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource BpCobaltBrush}" />
+                                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </UniformGrid>
+
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="AC:" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,2,0" />
+                                        <ComboBox SelectedIndex="{Binding AcPowerModeIndex, Mode=TwoWay}" FontFamily="Cascadia Mono, Consolas" FontSize="8.5" Width="88" Margin="0,0,4,0">
+                                            <ComboBoxItem Content="Efficiency" />
+                                            <ComboBoxItem Content="Balanced" />
+                                            <ComboBoxItem Content="Best Perf" />
+                                        </ComboBox>
+                                        <TextBlock Text="DC:" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,2,0" />
+                                        <ComboBox SelectedIndex="{Binding BatteryPowerModeIndex, Mode=TwoWay}" FontFamily="Cascadia Mono, Consolas" FontSize="8.5" Width="88">
+                                            <ComboBoxItem Content="Efficiency" />
+                                            <ComboBoxItem Content="Balanced" />
+                                            <ComboBoxItem Content="Best Perf" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <CheckBox Content="Auto AC/DC" IsChecked="{Binding AutoSwitchWindowsPowerMode, Mode=TwoWay}"
+                                              FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Right Column: Brightness / Sleep + GPU Routing -->
+                    <StackPanel Grid.Column="2">
+                        <!-- Brightness & Display Sleep -->
+                        <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="9,7" Margin="0,0,0,8">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding CurrentBrightnessText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="9.5" FontWeight="Bold" />
+                                    <TextBlock Text="BRIGHTNESS &amp; DISPLAY SLEEP" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" />
+                                </DockPanel>
+
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="Apply" Style="{StaticResource BpPrimaryButton}" Command="{Binding ApplyBrightnessCommand}"
+                                            IsEnabled="{Binding BrightnessAvailable}" Padding="8,2" FontSize="9" Margin="6,0,0,0" />
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding BrightnessInputLabel}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" Width="32" VerticalAlignment="Center" Margin="4,0,0,0" />
+                                    <Slider Minimum="0" Maximum="100" Value="{Binding BrightnessInputPercent, Mode=TwoWay}" IsEnabled="{Binding BrightnessAvailable}" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryBrightnessLabel}" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Width="30" VerticalAlignment="Center" Margin="4,0,0,0" />
+                                    <Slider DockPanel.Dock="Right" Minimum="10" Maximum="100" Width="90" Value="{Binding BatteryBrightnessPercent, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    <CheckBox Content="Auto-dim on Battery" IsChecked="{Binding AutoDimOnBattery, Mode=TwoWay}"
+                                              FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="2m" Style="{StaticResource BpSecondaryButton}" Command="{Binding SetBatterySleepPresetCommand}" CommandParameter="120" Padding="6,2" FontSize="8.5" Margin="0,0,3,0" />
+                                        <Button Content="5m" Style="{StaticResource BpSecondaryButton}" Command="{Binding SetBatterySleepPresetCommand}" CommandParameter="300" Padding="6,2" FontSize="8.5" Margin="0,0,3,0" />
+                                        <Button Content="10m" Style="{StaticResource BpSecondaryButton}" Command="{Binding SetBatterySleepPresetCommand}" CommandParameter="600" Padding="6,2" FontSize="8.5" Margin="0,0,3,0" />
+                                        <Button Content="15m" Style="{StaticResource BpSecondaryButton}" Command="{Binding SetBatterySleepPresetCommand}" CommandParameter="900" Padding="6,2" FontSize="8.5" />
+                                    </StackPanel>
+                                    <CheckBox Content="{Binding DisplaySleepReadoutText}" IsChecked="{Binding ApplyBatteryDisplaySleep, Mode=TwoWay}"
+                                              ToolTip="Re-apply battery display sleep timeout on unplug"
+                                              FontFamily="Cascadia Mono, Consolas" FontSize="8.5" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- GPU Routing & dGPU Wake Processes (Safe Read-Only) -->
+                        <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="9,7">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Border DockPanel.Dock="Right" Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpCobaltBrush}" BorderThickness="1" Padding="5,1">
+                                        <TextBlock Text="{Binding GpuRoutingModeLabel}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="8.5" FontWeight="Bold" />
+                                    </Border>
+                                    <TextBlock Text="GPU ROUTING (READ-ONLY)" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <TextBlock Text="{Binding GpuRoutingStatusText}" Style="{StaticResource BpMonoText}" FontSize="9" TextWrapping="Wrap" Margin="0,0,0,4" />
+
+                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="5,3" Margin="0,0,0,5" MaxHeight="62"
+                                        Visibility="{Binding HasGpuWakeProcesses, Converter={StaticResource BoolToVis}}">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding GpuWakeProcesses}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="0,1">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding MemoryText}" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" />
+                                                        <TextBlock Style="{StaticResource BpMonoText}" FontSize="8.5">
+                                                            <Run FontWeight="Bold" Text="{Binding Name, Mode=OneWay}" /><Run Foreground="{StaticResource BpInkMutedBrush}" Text=" (" /><Run Foreground="{StaticResource BpInkMutedBrush}" Text="{Binding Pid, Mode=OneWay}" /><Run Foreground="{StaticResource BpInkMutedBrush}" Text=")" />
+                                                        </TextBlock>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <Button Content="Scan dGPU Apps" Style="{StaticResource BpPrimaryButton}" Command="{Binding ScanGpuRoutingCommand}" Padding="8,3" FontSize="9" Margin="0,0,6,0" />
+                                    <Button Content="Windows Graphics Settings" Style="{StaticResource BpSecondaryButton}" Command="{Binding OpenGraphicsSettingsCommand}" Padding="8,3" FontSize="9" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding GpuRoutingMuxNote}" Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="{Binding DisplayActionStatusText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <!-- Row 3: 05.3 Power Diagnostics & Clocks -->
+        <Border Style="{StaticResource BpCardBorder}" Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Right" Content="Probe Clocks" Style="{StaticResource BpPrimaryButton}" Command="{Binding ProbeClocksCommand}" Padding="9,3" FontSize="10" />
+                    <TextBlock Text="05.3 // POWER DIAGNOSTICS &amp; CLOCKS" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <!-- AC Drain Status -->
+                <Border BorderThickness="1.5" Padding="7,4" Margin="0,0,0,6">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                            <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding AcDrainSuspectedFlip}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding AcDrainAlert}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource BpFaultBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource BpFaultBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding AcDrainBadgeText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" TextWrapping="Wrap" />
+                </Border>
+
+                <!-- dGPU + Companion Apps -->
+                <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="7,5" Margin="0,0,0,6">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,3">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding DgpuStateBadgeText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" />
+                            <TextBlock Text="dGPU State:" Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" FontSize="9" FontWeight="Bold" Style="{StaticResource BpMonoText}">
+                                <Run Text="GCC: " /><Run Text="{Binding GccStatusText, Mode=OneWay}" />
+                                <Run Text=" · APP: " /><Run Text="{Binding AutoPlanStatusText, Mode=OneWay}" />
+                                <Run Text=" · AB: " /><Run Text="{Binding AfterburnerStatusText, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Text="Companions:" Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Live Clocks + Probe Output -->
+                <TextBlock Text="{Binding ActiveCapsReadoutText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,2" />
+                <TextBlock Text="{Binding LiveClocksText}" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="6,5">
+                    <TextBlock Text="{Binding ClockProbeResultText}" Style="{StaticResource BpMonoText}" FontSize="9" TextWrapping="Wrap" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Row 4: 05.4 Managed Power Plan (Single Writer via AppCoordinator) -->
         <Border Style="{StaticResource BpCardBorder}" Padding="12">
             <StackPanel>
                 <DockPanel Margin="0,0,0,8">
@@ -180,7 +403,7 @@
                             </Button.Style>
                         </Button>
                     </StackPanel>
-                    <TextBlock Text="05.3 // MANAGED POWER PLAN (SINGLE WRITER VIA APPCOORDINATOR)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="05.4 // MANAGED POWER PLAN (SINGLE WRITER VIA APPCOORDINATOR)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
                 </DockPanel>
 
                 <Grid Margin="0,0,0,8">
@@ -241,102 +464,6 @@
                         <TextBlock Text="{Binding PlanStatusText}" Style="{StaticResource BpMonoText}" FontSize="9.5" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding PlanGuardNoteText}" Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" TextWrapping="Wrap" Margin="0,2,0,0" />
                     </StackPanel>
-                </Border>
-            </StackPanel>
-        </Border>
-
-        <!-- Row 3: 05.4 Startup, Zero-UAC Autostart & Boot Recovery (Stage 7b) -->
-        <Border Style="{StaticResource BpCardBorder}" Padding="12" Margin="0,12,0,0">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,8">
-                    <Border DockPanel.Dock="Right" BorderThickness="1" Padding="6,2">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
-                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsInstallPathSecure}" Value="True">
-                                        <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="{Binding InstallPathBadgeText}" FontSize="9" FontWeight="Bold">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
-                                    <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsInstallPathSecure}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Border>
-                    <TextBlock Text="05.4 // STARTUP, AUTOSTART &amp; BOOT RECOVERY" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
-                </DockPanel>
-
-                <TextBlock Text="{Binding InstallSecurityMessage}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                <Grid Margin="0,0,0,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Elevated Autostart Task -->
-                    <Border Grid.Column="0" Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,7">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,4">
-                                <CheckBox DockPanel.Dock="Right" Content="Start minimized" IsChecked="{Binding StartMinimizedChecked, Mode=TwoWay}"
-                                          IsEnabled="{Binding CanWriteHardware}" FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
-                                <TextBlock Text="TASK SCHEDULER (ZERO-UAC)" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <TextBlock Text="{Binding AutostartStatusText}" Style="{StaticResource BpMonoText}" FontSize="9.5" TextWrapping="Wrap" Margin="0,0,0,6" />
-                            <StackPanel Orientation="Horizontal">
-                                <Button Content="Enable Autostart" Style="{StaticResource BpPrimaryButton}" Command="{Binding EnableAutostartCommand}"
-                                        IsEnabled="{Binding CanEnableAutostart}" Padding="9,3" FontSize="9.5" Margin="0,0,6,0" />
-                                <Button Content="Disable" Style="{StaticResource BpSecondaryButton}" Command="{Binding DisableAutostartCommand}"
-                                        IsEnabled="{Binding CanDisableAutostart}" Padding="9,3" FontSize="9.5" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Deferred Opt-In Auto-Arm -->
-                    <Border Grid.Column="2" Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,7">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,4">
-                                <Button DockPanel.Dock="Right" Content="Reset Breaker" Style="{StaticResource BpDangerButton}" Command="{Binding ResetBootLoopBreakerCommand}"
-                                        Visibility="{Binding BootLoopBreakerTripped, Converter={StaticResource BoolToVis}}"
-                                        IsEnabled="{Binding CanWriteHardware}" Padding="7,2" FontSize="9" />
-                                <CheckBox Content="Auto-arm governor on launch (opt-in)" IsChecked="{Binding AutoArmOnLaunchChecked, Mode=TwoWay}"
-                                          IsEnabled="{Binding CanWriteHardware}" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <TextBlock Text="{Binding AutoArmStatusText}" FontSize="9.5" TextWrapping="Wrap">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
-                                        <Setter Property="Foreground" Value="{StaticResource BpInkMutedBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding BootLoopBreakerTripped}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
-                                                <Setter Property="FontWeight" Value="Bold" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <TextBlock Text="Waits >=3 valid EC ticks (60 s timeout); trips breaker after 2 unclean auto-armed boots." Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8.5" TextWrapping="Wrap" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,5">
-                    <TextBlock Style="{StaticResource BpMonoText}" FontSize="9" TextWrapping="Wrap">
-                        <Run FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" Text="BOOT PLAN RECOVERY: " /><Run Text="{Binding BootRecoveryStatusText, Mode=OneWay}" />
-                    </TextBlock>
                 </Border>
             </StackPanel>
         </Border>

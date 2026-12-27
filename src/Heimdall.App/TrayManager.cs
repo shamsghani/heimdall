@@ -17,6 +17,8 @@ public sealed class TrayManager : IDisposable
     private DateTime _lastBalloonUtc = DateTime.MinValue;
     private bool _disposed;
 
+    public bool NotificationsEnabled { get; set; } = true;
+
     public event Action? OpenRequested;
     public event Action? ToggleLoggingRequested;
     public event Action? ExitRequested;
@@ -71,7 +73,8 @@ public sealed class TrayManager : IDisposable
             _lastBalloonUtc = DateTime.UtcNow;
             _notifyIcon.ShowBalloonTip(5000, "THERMAL CUTOFF REACHED", snap.GuardMessage, WinForms.ToolTipIcon.Error);
         }
-        else if (snap.Governor is { StateChanged: true } gov &&
+        else if (NotificationsEnabled &&
+                 snap.Governor is { StateChanged: true } gov &&
                  gov.State is GovernorState.Warning or GovernorState.Clamp or GovernorState.SensorFault)
         {
             _lastBalloonUtc = DateTime.UtcNow;
@@ -84,13 +87,13 @@ public sealed class TrayManager : IDisposable
 
     public void ShowMinimizedNotice()
     {
-        if (_disposed) return;
+        if (_disposed || !NotificationsEnabled) return;
         _notifyIcon.ShowBalloonTip(2000, "Heimdall", "Monitoring continues in the system tray.", WinForms.ToolTipIcon.Info);
     }
 
     public void ShowWarning(string title, string message)
     {
-        if (_disposed) return;
+        if (_disposed || !NotificationsEnabled) return;
         _notifyIcon.ShowBalloonTip(4000, title, message, WinForms.ToolTipIcon.Warning);
     }
 
@@ -102,7 +105,7 @@ public sealed class TrayManager : IDisposable
 
     public void ShowInfo(string title, string message)
     {
-        if (_disposed) return;
+        if (_disposed || !NotificationsEnabled) return;
         _notifyIcon.ShowBalloonTip(3000, title, message, WinForms.ToolTipIcon.Info);
     }
 

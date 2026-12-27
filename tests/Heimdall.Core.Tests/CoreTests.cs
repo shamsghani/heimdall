@@ -163,6 +163,13 @@ internal static class Program
         Run("AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor", AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor);
         Run("AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified", AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified);
         Run("HwinfoSharedMemoryReader_RejectsDeadSignatureAndStalePollTime", HwinfoSharedMemoryReader_RejectsDeadSignatureAndStalePollTime);
+        Run("SetupPresetCatalog_DailyIsCoolNormal_AndOverridesStalePersistedBuiltIn", SetupPresetCatalog_DailyIsCoolNormal_AndOverridesStalePersistedBuiltIn);
+        Run("SetupPresetCatalog_FindMatchingSetupId_RespectsOptionalDisplayAndPowerMode", SetupPresetCatalog_FindMatchingSetupId_RespectsOptionalDisplayAndPowerMode);
+        Run("AppSettingsV2_DisplayPowerAndAlertAudio_SanitizeAndIsolatedSave", AppSettingsV2_DisplayPowerAndAlertAudio_SanitizeAndIsolatedSave);
+        Run("AppCoordinator_SwitchProfileWhileArmedInNormal_UpdatesManagedPlanCpuCapsAndPassesReadback", AppCoordinator_SwitchProfileWhileArmedInNormal_UpdatesManagedPlanCpuCapsAndPassesReadback);
+        Run("AppCoordinator_SwitchProfileWhileArmedInClamp_UpdatesEffectiveClampAndNormalRestoreCaps", AppCoordinator_SwitchProfileWhileArmedInClamp_UpdatesEffectiveClampAndNormalRestoreCaps);
+        Run("WindowsPowerModeController_GuidPresetMapping_RoundTripsAndHandlesBalancedAlias", WindowsPowerModeController_GuidPresetMapping_RoundTripsAndHandlesBalancedAlias);
+        Run("DisplayBrightnessController_ParseVideoIdleSeconds_ParsesHexAcAndDc", DisplayBrightnessController_ParseVideoIdleSeconds_ParsesHexAcAndDc);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -6209,7 +6216,7 @@ internal static class Program
         List<SetupPreset> defaults = SetupPresetCatalog.CreateDefaults();
 
         AssertEqual("daily", SetupPresetCatalog.FindMatchingSetupId(
-            defaults, PowerProfileId.Balanced, FanProfileMode.Normal, 180, false, false, true, false, false));
+            defaults, PowerProfileId.Cool, FanProfileMode.Normal, 180, false, false, true, false, false));
 
         // Different unused FixedFanDuty still matches Normal setup
         AssertEqual("gaming-balanced", SetupPresetCatalog.FindMatchingSetupId(
@@ -6335,5 +6342,266 @@ internal static class Program
             "Expected 20027s stale PollTime to be rejected");
         AssertTrue(staleErrOld != null && staleErrOld.Contains("20027s", StringComparison.OrdinalIgnoreCase),
             $"Expected age in stale reason, got: {staleErrOld}");
+    }
+
+    private static void SetupPresetCatalog_DailyIsCoolNormal_AndOverridesStalePersistedBuiltIn()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-daily-canon-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string settingsPath = Path.Combine(tmp, "heimdall-settings.json");
+            string staleJson = """
+            {
+              "SchemaVersion": 2,
+              "SelectedPowerProfile": "Balanced",
+              "Setups": [
+                { "Id": "daily", "Name": "Daily", "PowerProfile": "Performance", "FanProfile": "Normal", "IsBuiltIn": true },
+                { "Id": "silent", "Name": "Silent", "PowerProfile": "Efficiency", "FanProfile": "Quiet", "IsBuiltIn": true },
+                { "Id": "my-custom", "Name": "My Custom", "PowerProfile": "Balanced", "FanProfile": "Step", "IsBuiltIn": false }
+              ]
+            }
+            """;
+            File.WriteAllText(settingsPath, staleJson);
+
+            AppSettingsV2 loaded = AppSettingsStore.LoadV2(settingsPath);
+            AssertEqual(5, loaded.Setups.Count, "4 canonical built-ins + 1 custom setup preserved");
+
+            SetupPreset daily = loaded.Setups.First(s => s.Id == "daily");
+            AssertEqual(PowerProfileId.Cool, daily.PowerProfile, "Daily built-in refreshed to Cool");
+            AssertEqual(FanProfileMode.Normal, daily.FanProfile, "Daily built-in uses Normal fans");
+
+            SetupPreset silent = loaded.Setups.First(s => s.Id == "silent");
+            AssertEqual(60, silent.DisplayRefreshRateHz, "Silent refreshed to 60 Hz");
+            AssertEqual(WindowsPowerModePreset.BestPowerEfficiency, silent.WindowsPowerMode, "Silent refreshed to BestPowerEfficiency");
+
+            SetupPreset custom = loaded.Setups.First(s => s.Id == "my-custom");
+            AssertEqual("My Custom", custom.Name, "Custom preset preserved verbatim");
+            AssertTrue(!custom.IsBuiltIn, "Custom preset remains non-built-in");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void SetupPresetCatalog_FindMatchingSetupId_RespectsOptionalDisplayAndPowerMode()
+    {
+        List<SetupPreset> defaults = SetupPresetCatalog.CreateDefaults();
+
+        // Silent requires 60 Hz + BestPowerEfficiency when OS state is supplied
+        AssertEqual("silent", SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Efficiency, FanProfileMode.Quiet, 180, false, false, true, false, false,
+            currentRefreshRateHz: 60, currentWindowsPowerMode: WindowsPowerModePreset.BestPowerEfficiency));
+
+        AssertEqual(null, SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Efficiency, FanProfileMode.Quiet, 180, false, false, true, false, false,
+            currentRefreshRateHz: 165, currentWindowsPowerMode: WindowsPowerModePreset.BestPowerEfficiency));
+
+        AssertEqual(null, SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Efficiency, FanProfileMode.Quiet, 180, false, false, true, false, false,
+            currentRefreshRateHz: 60, currentWindowsPowerMode: WindowsPowerModePreset.Balanced));
+
+        // Null OS state remains backward compatible
+        AssertEqual("silent", SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Efficiency, FanProfileMode.Quiet, 180, false, false, true, false, false,
+            currentRefreshRateHz: null, currentWindowsPowerMode: null));
+    }
+
+    private static void AppSettingsV2_DisplayPowerAndAlertAudio_SanitizeAndIsolatedSave()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-dp-audio-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string settingsPath = Path.Combine(tmp, "heimdall-settings.json");
+            AppSettingsV2 init = AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Cool };
+            AppSettingsStore.SaveV2(init, settingsPath);
+
+            DisplayPowerSavingSettings dp = AppSettingsStore.SaveDisplayPowerSettingsOnly(_ => new DisplayPowerSavingSettings
+            {
+                AutoSwitchRefreshRate = true,
+                AcRefreshRateHz = 999,
+                BatteryRefreshRateHz = 5,
+                AutoSwitchWindowsPowerMode = true,
+                AcPowerMode = WindowsPowerModePreset.BestPerformance,
+                BatteryPowerMode = WindowsPowerModePreset.BestPowerEfficiency,
+                AutoDimOnBattery = true,
+                BatteryBrightnessPercent = 1,
+                LastAcBrightnessPercent = 150,
+                ApplyBatteryDisplaySleepTimeout = true,
+                BatteryDisplaySleepSeconds = 10
+            }, settingsPath);
+
+            AssertEqual(480, dp.AcRefreshRateHz, "AC Hz clamped to 480");
+            AssertEqual(30, dp.BatteryRefreshRateHz, "DC Hz clamped to 30");
+            AssertEqual(10, dp.BatteryBrightnessPercent, "Battery brightness clamped to 10");
+            AssertEqual(100, dp.LastAcBrightnessPercent, "Last AC brightness clamped to 100");
+            AssertEqual(60, dp.BatteryDisplaySleepSeconds, "Display sleep clamped to 60s");
+
+            AlertAudioSettings audio = AppSettingsStore.SaveAlertAudioSettingsOnly(_ => new AlertAudioSettings
+            {
+                CutoffAlarmSoundEnabled = false,
+                GovernorClampSoundEnabled = true,
+                SensorFaultSoundEnabled = true,
+                HardwareVerificationSoundEnabled = false,
+                TaskbarFlashOnCutoff = false,
+                TrayNotificationsEnabled = false,
+                TrayBehaviorIndex = 9
+            }, settingsPath);
+
+            AssertEqual(1, audio.TrayBehaviorIndex, "TrayBehaviorIndex clamped to 1");
+            AssertTrue(audio.HasAnyMutedAudio, "HasAnyMutedAudio reflects muted alerts");
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(settingsPath);
+            AssertEqual(PowerProfileId.Cool, reloaded.SelectedPowerProfile, "Isolated saves preserve SelectedPowerProfile");
+            AssertEqual(480, reloaded.DisplayPower.AcRefreshRateHz);
+            AssertTrue(!reloaded.AlertAudio.CutoffAlarmSoundEnabled, "Muted cutoff persisted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppCoordinator_SwitchProfileWhileArmedInNormal_UpdatesManagedPlanCpuCapsAndPassesReadback()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-armed-switch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmp, "wd.json"), Path.Combine(tmp, "wd.txt"), "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, Path.Combine(tmp, "wd.json"));
+
+            DateTime t0 = DateTime.UtcNow;
+            var ec = new EcTelemetry
+            {
+                IsAvailable = true,
+                CpuTempC = 55,
+                GpuTempC = 45,
+                FixedFanStatus = 0,
+                AutoFanStatus = 0,
+                StepFanStatus = 0,
+                NvThermalTarget = 0,
+                DynamicBoostStatus = 0
+            };
+            var gpu = new GpuTelemetry { IsAvailable = true, TempC = 44 };
+
+            PlanEnsureResult ensure = coord.EnableManagedPlan("Gaming (3.6GHz Cap)", onAc: true, t0, out _);
+            AssertTrue(ensure.Success, "Managed plan enabled");
+            AssertTrue(coord.ArmGovernor(ensure.ManagedPlanGuid, ensure.OriginalPlanGuid, ec, t0, out string? armErr), $"Arm failed: {armErr}");
+
+            // Initial Performance tick
+            coord.Tick(t0.AddSeconds(1), ec, gpu, null, ec, gpu, null, onAc: true, gccRunning: false, doResumeResync: false);
+            AssertEqual(new CpuFreqCapProfile(2800, 3600), coord.Reconciler.AppliedProfileAcCaps, "Initial AC caps = Performance");
+
+            // Switch to Cool while ARMED in Normal
+            coord.UpdateSettings(coord.Settings with { SelectedPowerProfile = PowerProfileId.Cool }, persist: false);
+            coord.Tick(t0.AddSeconds(2), ec, gpu, null, ec, gpu, null, onAc: true, gccRunning: false, doResumeResync: false);
+
+            AssertEqual(new CpuFreqCapProfile(2400, 3000), coord.Reconciler.AppliedProfileAcCaps, "Cool AC caps applied while armed");
+            AssertEqual(new CpuFreqCapProfile(2000, 2400), coord.Reconciler.AppliedProfileDcCaps, "Cool DC caps applied while armed");
+            WatchdogState? wdStCool = WatchdogProtocol.LoadState(Path.Combine(tmp, "wd.json"));
+            AssertEqual(new CpuFreqCapProfile(2400, 3000), wdStCool?.NormalAcCaps, "Watchdog NormalAcCaps updated to Cool");
+
+            var snapCool = new TelemetrySnapshot
+            {
+                Ec = ec,
+                Gpu = gpu,
+                Power = new PowerPlanTelemetry { OnAcPower = true, EcoreMaxFreqMHz = 2400, PcoreMaxFreqMHz = 3000 }
+            };
+            ProfileReadbackReport rbCool = ProfileReadbackVerifier.Verify(coord.Settings, coord.LastDesiredState, snapCool, coord.Reconciler, managingPlan: true);
+            string coolDetail = string.Join(" | ", rbCool.Items.Where(i => !i.IsMatch && !i.IsUnavailable).Select(i => i.ToString()));
+            AssertTrue(!rbCool.HasAnyMismatch, $"Expected zero read-back mismatch on Cool, got: {coolDetail}");
+
+            // Switch to Efficiency while ARMED in Normal
+            coord.UpdateSettings(coord.Settings with { SelectedPowerProfile = PowerProfileId.Efficiency }, persist: false);
+            coord.Tick(t0.AddSeconds(3), ec, gpu, null, ec, gpu, null, onAc: true, gccRunning: false, doResumeResync: false);
+            AssertEqual(new CpuFreqCapProfile(2000, 2400), coord.Reconciler.AppliedProfileAcCaps, "Efficiency AC caps applied while armed");
+            AssertEqual(new CpuFreqCapProfile(1800, 2200), coord.Reconciler.AppliedProfileDcCaps, "Efficiency DC caps applied while armed");
+
+            var snapEff = new TelemetrySnapshot
+            {
+                Ec = ec,
+                Gpu = gpu,
+                Power = new PowerPlanTelemetry { OnAcPower = true, EcoreMaxFreqMHz = 2000, PcoreMaxFreqMHz = 2400 }
+            };
+            ProfileReadbackReport rbEff = ProfileReadbackVerifier.Verify(coord.Settings, coord.LastDesiredState, snapEff, coord.Reconciler, managingPlan: true);
+            AssertTrue(!rbEff.HasAnyMismatch, $"Expected zero read-back mismatch on Efficiency, got: {rbEff.SummaryBannerText}");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppCoordinator_SwitchProfileWhileArmedInClamp_UpdatesEffectiveClampAndNormalRestoreCaps()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-clamp-switch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmp, "wd.json"), Path.Combine(tmp, "wd.txt"), "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, Path.Combine(tmp, "wd.json"));
+
+            DateTime t0 = DateTime.UtcNow;
+            var ecHot = new EcTelemetry { IsAvailable = true, CpuTempC = 96, GpuTempC = 86, FixedFanStatus = 0, DynamicBoostStatus = 0 };
+            var gpuHot = new GpuTelemetry { IsAvailable = true, TempC = 86, PowerWatts = 95.0 };
+
+            PlanEnsureResult ensure = coord.EnableManagedPlan("Gaming (3.6GHz Cap)", onAc: true, t0, out _);
+            AssertTrue(coord.ArmGovernor(ensure.ManagedPlanGuid, ensure.OriginalPlanGuid, ecHot, t0, out _), "Arm succeeded");
+
+            coord.Tick(t0.AddSeconds(1), ecHot, gpuHot, null, ecHot, gpuHot, null, onAc: true, gccRunning: false, doResumeResync: false);
+            AssertEqual(GovernorState.Clamp, coord.Governor.State, "Governor entered Clamp");
+
+            // Switch from Performance to Efficiency mid-clamp: watchdog NormalAcCaps must follow Efficiency (2000/2400)
+            coord.UpdateSettings(coord.Settings with { SelectedPowerProfile = PowerProfileId.Efficiency }, persist: false);
+            coord.Tick(t0.AddSeconds(2), ecHot, gpuHot, null, ecHot, gpuHot, null, onAc: true, gccRunning: false, doResumeResync: false);
+
+            WatchdogState? wdStEff = WatchdogProtocol.LoadState(Path.Combine(tmp, "wd.json"));
+            AssertEqual(new CpuFreqCapProfile(2000, 2400), wdStEff?.NormalAcCaps, "Watchdog NormalAcCaps updated mid-clamp");
+            AssertEqual(new CpuFreqCapProfile(1800, 2200), wdStEff?.NormalDcCaps, "Watchdog NormalDcCaps updated mid-clamp");
+            AssertEqual(new CpuFreqCapProfile(2000, 2400), coord.Reconciler.AppliedCpuCaps, "Effective clamp AC caps match min(Efficiency, clamp)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void WindowsPowerModeController_GuidPresetMapping_RoundTripsAndHandlesBalancedAlias()
+    {
+        foreach (WindowsPowerModePreset preset in Enum.GetValues<WindowsPowerModePreset>())
+        {
+            Guid g = WindowsPowerModeController.PresetToGuid(preset);
+            AssertEqual(preset, WindowsPowerModeController.TryMapGuidToPreset(g), $"Round-trip for {preset}");
+        }
+
+        AssertEqual(WindowsPowerModePreset.Balanced, WindowsPowerModeController.TryMapGuidToPreset(WindowsPowerModeController.BalancedAliasGuid), "Balanced alias maps cleanly");
+        AssertEqual(null, WindowsPowerModeController.TryMapGuidToPreset(Guid.NewGuid()), "Unknown GUID maps to null");
+    }
+
+    private static void DisplayBrightnessController_ParseVideoIdleSeconds_ParsesHexAcAndDc()
+    {
+        const string sample = """
+        Power Scheme GUID: c0ebc41e-ebb7-43b9-b063-abc1ff879221  (Gaming (3.6GHz Cap))
+          Subgroup GUID: 7516b95f-f776-4464-8c53-06167f40cc99  (Display)
+            Power Setting GUID: 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e  (Turn off display after)
+              Current AC Power Setting Index: 0x00000384
+              Current DC Power Setting Index: 0x000000b4
+        """;
+        var (ac, dc) = DisplayBrightnessController.ParseVideoIdleSeconds(sample);
+        AssertEqual(900, ac, "AC VIDEOIDLE 0x384 == 900s (15 min)");
+        AssertEqual(180, dc, "DC VIDEOIDLE 0xB4 == 180s (3 min)");
+
+        var (acEmpty, dcEmpty) = DisplayBrightnessController.ParseVideoIdleSeconds(string.Empty);
+        AssertEqual(null, acEmpty, "Empty input AC null");
+        AssertEqual(null, dcEmpty, "Empty input DC null");
     }
 }

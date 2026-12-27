@@ -65,7 +65,13 @@ public sealed record SwissPreviewPayload(
     string? PreviewAutoArmStatus = null,
     string? PreviewBootRecoveryStatus = null,
     bool IsHardwareVerified = true,
-    HardwareCompatibilityResult? PreviewHardwareCompat = null);
+    HardwareCompatibilityResult? PreviewHardwareCompat = null,
+    Heimdall.Core.Hardware.DisplayRefreshState? PreviewDisplayState = null,
+    Heimdall.Core.Hardware.WindowsPowerModeState? PreviewPowerModeState = null,
+    Heimdall.Core.Hardware.BrightnessState? PreviewBrightnessState = null,
+    Heimdall.Core.Hardware.DisplaySleepState? PreviewDisplaySleepState = null,
+    Heimdall.Core.Hardware.GpuRoutingSnapshot? PreviewGpuRouting = null,
+    string? PreviewDisplayStatusText = null);
 
 /// <summary>
 /// Pure in-memory preview generator for Stage 6e visual QA.
@@ -120,6 +126,90 @@ public static class SwissBlueprintPreview
                 PreviewHardwareCompat: bmResult);
         }
 
+        if (key == "power-display")
+        {
+            var ec = MakeEc(53, 42, 2210, 2110, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
+            var gpu = MakeGpu(41, 4.2, 115.0, 240, 405, 8, "GpuIdle");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(54, 49, 17.6, 46.5, 48.0), null, GuardState.Ok, "OK") with
+            {
+                CompanionApps = new CompanionAppsStatus(false, false, false)
+            };
+            var dpSettings = settings with
+            {
+                SelectedPowerProfile = PowerProfileId.Cool,
+                DisplayPower = new DisplayPowerSavingSettings
+                {
+                    AutoSwitchRefreshRate = true,
+                    AcRefreshRateHz = 165,
+                    BatteryRefreshRateHz = 60,
+                    AutoSwitchWindowsPowerMode = true,
+                    AcPowerMode = WindowsPowerModePreset.Balanced,
+                    BatteryPowerMode = WindowsPowerModePreset.BestPowerEfficiency,
+                    AutoDimOnBattery = true,
+                    BatteryBrightnessPercent = 35,
+                    ApplyBatteryDisplaySleepTimeout = true,
+                    BatteryDisplaySleepSeconds = 300
+                }
+            };
+            var rb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.PowerBattery, dpSettings, emptyFloor, null, rb, [snap], snap, guard,
+                false, false, GovernorState.Normal, "None (Log-Only)", false, null,
+                IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
+                PreviewDrainState: new AcBatteryDrainState(false, false, 0, 0.0),
+                PreviewClockProbeText: "[12:30:11 | AC] P-pin peak/avg=2990/2940 MHz · E-pin peak/avg=2380/2340 MHz",
+                PreviewPlanStatusText: "Idle (plan unmanaged — all writes route through the single-writer coordinator).",
+                PreviewBasePlans: ["Gaming (3.6GHz Cap)", "Balanced"],
+                PreviewDisplayState: new Heimdall.Core.Hardware.DisplayRefreshState(true, 2560, 1600, 32, 165, [60, 165]),
+                PreviewPowerModeState: new Heimdall.Core.Hardware.WindowsPowerModeState(true, WindowsPowerModePreset.Balanced, Guid.Empty, "Balanced"),
+                PreviewBrightnessState: new Heimdall.Core.Hardware.BrightnessState(true, 45),
+                PreviewDisplaySleepState: new Heimdall.Core.Hardware.DisplaySleepState(true, 900, 300),
+                PreviewGpuRouting: new Heimdall.Core.Hardware.GpuRoutingSnapshot(
+                    "MSHybrid (Optimus)", true, true, false, 4.2,
+                    [new Heimdall.Core.Hardware.GpuWakeProcess(1420, "dwm", 0), new Heimdall.Core.Hardware.GpuWakeProcess(8812, "Discord", 0)],
+                    "2 process(es) active on RTX dGPU (4.2 W).",
+                    "Hardware BIOS MUX (SetPEG2orSG2) is unverified on BIOS FF2 and locked read-only. Use Windows Graphics Settings below to assign apps to Intel UHD iGPU."),
+                PreviewDisplayStatusText: "Auto (AC): 165 Hz · Balanced");
+        }
+
+        if (key == "settings-default" || key == "settings-muted")
+        {
+            bool muted = key == "settings-muted";
+            var ec = MakeEc(52, 41, 2200, 2100, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
+            var gpu = MakeGpu(40, 3.8, 115.0, 240, 405, 8, "GpuIdle");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(53, 48, 16.5, 45.8, 47.0), null, GuardState.Ok, "OK");
+            var sSettings = settings with
+            {
+                AlertAudio = new AlertAudioSettings
+                {
+                    CutoffAlarmSoundEnabled = !muted,
+                    GovernorClampSoundEnabled = !muted,
+                    SensorFaultSoundEnabled = true,
+                    HardwareVerificationSoundEnabled = !muted,
+                    TaskbarFlashOnCutoff = true,
+                    TrayNotificationsEnabled = !muted,
+                    TrayBehaviorIndex = 0
+                }
+            };
+            var compat = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF2"));
+            var rb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.Settings, sSettings, emptyFloor, null, rb, [snap], snap, guard,
+                false, false, GovernorState.Normal, "None (Log-Only)", false, null,
+                IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
+                PreviewInstallSecure: true,
+                PreviewInstallMsg: "Secure %ProgramFiles% install verified (C:\\Program Files\\Heimdall).",
+                PreviewAutostartInstalled: true,
+                PreviewAutostartStatus: "Registered (elevated, start minimized · Delay PT5S · battery-safe)",
+                PreviewStartMinimized: true,
+                PreviewAutoArmEnabled: false,
+                PreviewBootLoopTripped: false,
+                PreviewAutoArmStatus: "Auto-arm OFF (manual arm required each launch).",
+                PreviewBootRecoveryStatus: "No stranded Heimdall power plan found.",
+                IsHardwareVerified: true,
+                PreviewHardwareCompat: compat);
+        }
+
         if (key == "power-stage7b-autostart-locked")
         {
             var ec = MakeEc(52, 42, 2220, 2120, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
@@ -130,7 +220,7 @@ public static class SwissBlueprintPreview
             };
             var rb = new ProfileReadbackReport([], false, "PREVIEW");
             return new SwissPreviewPayload(
-                WorkstationPage.PowerBattery, settings, emptyFloor, null, rb, [snap], snap, guard,
+                WorkstationPage.Settings, settings, emptyFloor, null, rb, [snap], snap, guard,
                 false, false, GovernorState.Normal, "None (Log-Only)", false, null,
                 IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
                 PreviewDrainState: new AcBatteryDrainState(false, false, 0, 0.0),
@@ -158,7 +248,7 @@ public static class SwissBlueprintPreview
             };
             var rb = new ProfileReadbackReport([], false, "PREVIEW");
             return new SwissPreviewPayload(
-                WorkstationPage.PowerBattery, settings, emptyFloor, null, rb, [snap], snap, guard,
+                WorkstationPage.Settings, settings, emptyFloor, null, rb, [snap], snap, guard,
                 false, false, GovernorState.Normal, "None (Log-Only)", false, null,
                 IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
                 PreviewDrainState: new AcBatteryDrainState(false, false, 0, 0.0),

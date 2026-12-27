@@ -142,6 +142,32 @@ public static class AppSettingsStore
         SaveV2(existing with { Stage7 = updated }, target);
     }
 
+    public static DisplayPowerSavingSettings SaveDisplayPowerSettingsOnly(
+        Func<DisplayPowerSavingSettings, DisplayPowerSavingSettings> updater,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        DisplayPowerSavingSettings current = (existing.DisplayPower ?? new DisplayPowerSavingSettings()).Sanitize();
+        DisplayPowerSavingSettings updated = updater(current).Sanitize();
+        SaveV2(existing with { DisplayPower = updated }, target);
+        return updated;
+    }
+
+    public static AlertAudioSettings SaveAlertAudioSettingsOnly(
+        Func<AlertAudioSettings, AlertAudioSettings> updater,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        AlertAudioSettings current = (existing.AlertAudio ?? new AlertAudioSettings()).Sanitize();
+        AlertAudioSettings updated = updater(current).Sanitize();
+        SaveV2(existing with { AlertAudio = updated }, target);
+        return updated;
+    }
+
     public static List<SetupPreset> SaveSetupsOnly(
         Func<List<SetupPreset>, List<SetupPreset>> updater,
         string? path = null)

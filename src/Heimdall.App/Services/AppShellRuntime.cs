@@ -142,6 +142,17 @@ public sealed class AppShellRuntime : IDisposable
     public string? LastClockProbeText { get; private set; }
     public bool IsClockProbing { get; private set; }
     public string? LastPlanStatusText { get; private set; }
+    public DisplayRefreshState? LastDisplayState { get; private set; }
+    public WindowsPowerModeState? LastPowerModeState { get; private set; }
+    public BrightnessState? LastBrightnessState { get; private set; }
+    public DisplaySleepState? LastDisplaySleepState { get; private set; }
+    public GpuRoutingSnapshot? LastGpuRouting { get; private set; }
+    public string? LastDisplayActionStatus { get; private set; }
+    public bool IsScanningGpuRouting { get; private set; }
+    private bool? _lastAutomatedOnAc;
+    private int _displayAutoBusy;
+    private CpuFreqCapProfile? _lastPersistedNormalAcCaps;
+    private CpuFreqCapProfile? _lastPersistedNormalDcCaps;
     private string? _lastBgAnalysisLine;
     public bool CutoffLatched => LatestSnapshot?.GuardState == GuardState.Cutoff;
     public bool CutoffFlashHigh => _cutoffFlashHigh;
@@ -182,6 +193,7 @@ public sealed class AppShellRuntime : IDisposable
     public event Action<string>? ToastRaised;
     public event Action? ExitRequested;
     public event Action<int>? PollIntervalAdjusted;
+    public event Action? DisplayStateUpdated;
     public event Action<SessionSummaryReport?, FullCsvGuardCutoffScanResult?, string?, CsvAnalysisMetrics?>? AnalysisCompleted;
 
     public AppShellRuntime(bool testHarnessEnabled = false, string? testControlPath = null)
@@ -280,6 +292,9 @@ public sealed class AppShellRuntime : IDisposable
             wdStatePath,
             hardwareWritesAllowed: HardwareCompatibility.IsVerified,
             hardwareCompatibility: HardwareCompatibility);
+        _trayManager.NotificationsEnabled = settings.AlertAudio.TrayNotificationsEnabled;
+        _lastPersistedNormalAcCaps = s7.LastKnownNormalAcCaps;
+        _lastPersistedNormalDcCaps = s7.LastKnownNormalDcCaps;
         SyncThermalGuardTier();
         _watchdogHeartbeatTimer = new System.Threading.Timer(_ => TouchWatchdogHeartbeat(), null, 500, 500);
 
@@ -295,6 +310,7 @@ public sealed class AppShellRuntime : IDisposable
         CheckStaleWatchdogStateOnStartup();
         CheckStaleGpuLockOnStartup();
         _ = QueryAutostartStatusAsync();
+        _ = RefreshDisplayAndPowerStatesAsync(runGpuScan: true);
         if (IsAdmin)
             RefreshFanCurve();
         _pollTimer.Start();
@@ -1006,6 +1022,11 @@ public sealed class AppShellRuntime : IDisposable
         if (preset.EnableGovernorLogging != _govLogger.IsLogging)
             ToggleGovLogging();
 
+        if (preset.DisplayRefreshRateHz.HasValue)
+            _ = SetDisplayRefreshRateAsync(preset.DisplayRefreshRateHz.Value);
+        if (preset.WindowsPowerMode.HasValue)
+            _ = SetWindowsPowerModeAsync(preset.WindowsPowerMode.Value);
+
         _govLogger.WriteExecutionNote($"[UI] Applied setup '{preset.Name}' ({preset.SummaryTag})");
         PollOnce();
         ToastRaised?.Invoke($"Setup '{preset.Name}' applied ({preset.SummaryTag}).");
@@ -1049,6 +1070,8 @@ public sealed class AppShellRuntime : IDisposable
             FanReleaseLadderEnabled = cur.FanReleaseLadder.Enabled,
             EnableCsvLogging = _csvLogger.IsLogging,
             EnableGovernorLogging = _govLogger.IsLogging,
+            DisplayRefreshRateHz = LastDisplayState?.IsAvailable == true ? LastDisplayState.CurrentHz : null,
+            WindowsPowerMode = LastPowerModeState?.IsAvailable == true ? LastPowerModeState.CurrentMode : null,
             IsBuiltIn = false
         }.Sanitize();
 
@@ -1384,6 +1407,13 @@ public sealed class AppShellRuntime : IDisposable
             bool onAc = power.OnAcPower ?? true;
             LastAcDrainState = _acDrainTracker.Update(nowUtc, power.OnAcPower, power.BatteryRateWatts, power.BatteryRemainingMWh);
 
+            if (power.OnAcPower.HasValue && _lastAutomatedOnAc != power.OnAcPower.Value)
+            {
+                bool isTransition = _lastAutomatedOnAc.HasValue;
+                _lastAutomatedOnAc = power.OnAcPower.Value;
+                _ = ApplyPowerSourceAutomationAsync(power.OnAcPower.Value, isTransition);
+            }
+
             var (govEc, govGpu, govHwinfo) = _simOverride.ApplyForGovernor(ec, gpu, hwinfo, _simOverride.Enabled ? _simTickCount++ : 0);
 
             if (!Coordinator.IsGovernorArmed && _autoArm.State == DeferredAutoArmState.WaitingForSensors)
@@ -1421,6 +1451,33 @@ public sealed class AppShellRuntime : IDisposable
             CoordinatorTickResult tickRes = Coordinator.Tick(
                 nowUtc, ec, gpu, hwinfo, govEc, govGpu, govHwinfo, onAc, apps.GccRunning, doResumeResync);
 
+            if (tickRes.ReconcileResult.ActionsAttempted &&
+                tickRes.ReconcileResult.AuditNotes.Any(n => n.Contains("CPU caps", StringComparison.Ordinal)))
+            {
+                power = _powerReader.ReadSnapshot();
+            }
+
+            if (_managingPowerPlan && _managedPowerPlanGuid != Guid.Empty &&
+                Coordinator.Reconciler.AppliedProfileAcCaps != null &&
+                (Coordinator.Reconciler.AppliedProfileAcCaps != _lastPersistedNormalAcCaps ||
+                 Coordinator.Reconciler.AppliedProfileDcCaps != _lastPersistedNormalDcCaps))
+            {
+                CpuFreqCapProfile normAc = Coordinator.Reconciler.AppliedProfileAcCaps;
+                CpuFreqCapProfile normDc = Coordinator.Reconciler.AppliedProfileDcCaps ?? normAc;
+                _lastPersistedNormalAcCaps = normAc;
+                _lastPersistedNormalDcCaps = normDc;
+                try
+                {
+                    AppSettingsStore.SaveStage7SettingsOnly(s => s with
+                    {
+                        ManagedPlanGuid = _managedPowerPlanGuid.ToString(),
+                        LastKnownNormalAcCaps = normAc,
+                        LastKnownNormalDcCaps = normDc
+                    });
+                }
+                catch { /* best-effort */ }
+            }
+
             if (_autoArmBootCounterIncremented && !_autoArmHealthyResetDone &&
                 _autoArm.ShouldClearBootLoopCounter(nowUtc, Coordinator.IsGovernorArmed, tickRes.GovernorEval.State == GovernorState.SensorFault))
             {
@@ -1445,7 +1502,10 @@ public sealed class AppShellRuntime : IDisposable
                 RestoreManagedPowerPlan();
                 RestorePausedAutoPowerPlan();
                 _trayManager.ShowError("Watchdog Died — Failsafe Restore", _govAlertWarningText);
-                try { SystemSounds.Exclamation.Play(); } catch { /* ignore */ }
+                if (Coordinator.Settings.AlertAudio.SensorFaultSoundEnabled)
+                {
+                    try { SystemSounds.Exclamation.Play(); } catch { /* ignore */ }
+                }
             }
             else if (!string.IsNullOrEmpty(tickRes.WatchdogStartError))
             {
@@ -1471,7 +1531,16 @@ public sealed class AppShellRuntime : IDisposable
                 if (tickRes.ReconcileResult.IsCriticalAlert)
                 {
                     _trayManager.ShowError(tickRes.ReconcileResult.NotificationTitle, tickRes.ReconcileResult.NotificationMessage);
-                    try { SystemSounds.Exclamation.Play(); } catch { /* ignore */ }
+                    AlertAudioSettings audio = Coordinator.Settings.AlertAudio;
+                    bool playSound = tickRes.GovernorEval.State == GovernorState.SensorFault
+                        ? audio.SensorFaultSoundEnabled
+                        : (tickRes.GovernorEval.State == GovernorState.Clamp
+                            ? audio.GovernorClampSoundEnabled
+                            : audio.HardwareVerificationSoundEnabled);
+                    if (playSound)
+                    {
+                        try { SystemSounds.Exclamation.Play(); } catch { /* ignore */ }
+                    }
                 }
                 else
                 {
@@ -1483,10 +1552,11 @@ public sealed class AppShellRuntime : IDisposable
                 _guardCutoffMuted = false;
             _lastGuardState = guardState;
 
+            AlertAudioSettings guardAudio = Coordinator.Settings.AlertAudio;
             if (guardState == GuardState.Cutoff)
             {
                 _cutoffFlashHigh = !_cutoffFlashHigh;
-                if (!_guardCutoffMuted && (nowUtc - _lastAlarmBeepUtc).TotalSeconds >= 2.0)
+                if (guardAudio.CutoffAlarmSoundEnabled && !_guardCutoffMuted && (nowUtc - _lastAlarmBeepUtc).TotalSeconds >= 2.0)
                 {
                     _lastAlarmBeepUtc = nowUtc;
                     try { SystemSounds.Hand.Play(); } catch { /* ignore */ }
@@ -1495,7 +1565,12 @@ public sealed class AppShellRuntime : IDisposable
             else
             {
                 _cutoffFlashHigh = false;
-                if (Coordinator.IsGovernorArmed && tickRes.GovernorEval.State is GovernorState.Clamp or GovernorState.SensorFault &&
+                bool govSoundAllowed = tickRes.GovernorEval.State == GovernorState.SensorFault
+                    ? guardAudio.SensorFaultSoundEnabled
+                    : guardAudio.GovernorClampSoundEnabled;
+                if (govSoundAllowed &&
+                    Coordinator.IsGovernorArmed &&
+                    tickRes.GovernorEval.State is GovernorState.Clamp or GovernorState.SensorFault &&
                     (nowUtc - _lastAlarmBeepUtc).TotalSeconds >= 5.0)
                 {
                     _lastAlarmBeepUtc = nowUtc;
@@ -2159,6 +2234,225 @@ public sealed class AppShellRuntime : IDisposable
             ConsecutiveUncleanAutoArmBoots = 0
         });
         ToastRaised?.Invoke("Boot-loop breaker reset.");
+    }
+
+    public async Task RefreshDisplayAndPowerStatesAsync(bool runGpuScan = false)
+    {
+        await Task.Run(() =>
+        {
+            LastDisplayState = DisplayRefreshController.ReadState();
+            LastPowerModeState = WindowsPowerModeController.ReadState();
+            LastBrightnessState = DisplayBrightnessController.ReadBrightness();
+            LastDisplaySleepState = DisplayBrightnessController.ReadDisplaySleepTimeouts();
+            if (runGpuScan)
+                LastGpuRouting = GpuRoutingInspector.Inspect(_pollNvml ? _nvmlReader : null, LatestSnapshot?.Ec, LatestSnapshot?.Gpu);
+        }).ConfigureAwait(false);
+        NotifyDisplayStateUpdated();
+    }
+
+    public async Task SetDisplayRefreshRateAsync(int hz)
+    {
+        DisplayActionResult res = await Task.Run(() =>
+        {
+            DisplayActionResult r = DisplayRefreshController.SetRefreshRate(hz);
+            LastDisplayState = DisplayRefreshController.ReadState();
+            return r;
+        }).ConfigureAwait(false);
+        LastDisplayActionStatus = res.Message;
+        _govLogger.WriteExecutionNote($"[DISPLAY] {res.Message}");
+        NotifyDisplayStateUpdated();
+        _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke(res.Message));
+    }
+
+    public async Task SetWindowsPowerModeAsync(WindowsPowerModePreset mode)
+    {
+        WindowsPowerModeResult res = await Task.Run(() =>
+        {
+            WindowsPowerModeResult r = WindowsPowerModeController.SetPowerMode(mode);
+            LastPowerModeState = WindowsPowerModeController.ReadState();
+            return r;
+        }).ConfigureAwait(false);
+        LastDisplayActionStatus = res.Message;
+        _govLogger.WriteExecutionNote($"[POWER_MODE] {res.Message}");
+        NotifyDisplayStateUpdated();
+        _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke(res.Message));
+    }
+
+    public async Task SetDisplayBrightnessAsync(int percent)
+    {
+        BrightnessActionResult res = await Task.Run(() =>
+        {
+            BrightnessActionResult r = DisplayBrightnessController.SetBrightness(percent);
+            LastBrightnessState = DisplayBrightnessController.ReadBrightness();
+            return r;
+        }).ConfigureAwait(false);
+        LastDisplayActionStatus = res.Message;
+        NotifyDisplayStateUpdated();
+        _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke(res.Message));
+    }
+
+    public async Task SetBatteryDisplaySleepAsync(int seconds)
+    {
+        DisplaySleepActionResult res = await Task.Run(() =>
+        {
+            DisplaySleepActionResult r = DisplayBrightnessController.SetBatteryDisplaySleepSeconds(seconds);
+            LastDisplaySleepState = DisplayBrightnessController.ReadDisplaySleepTimeouts();
+            return r;
+        }).ConfigureAwait(false);
+        LastDisplayActionStatus = res.Message;
+        NotifyDisplayStateUpdated();
+        _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke(res.Message));
+    }
+
+    public void UpdateDisplayPowerSettings(Func<DisplayPowerSavingSettings, DisplayPowerSavingSettings> updater, bool applyNow = false)
+    {
+        DisplayPowerSavingSettings updated = AppSettingsStore.SaveDisplayPowerSettingsOnly(updater);
+        Coordinator.UpdateSettings(Coordinator.Settings with { DisplayPower = updated }, persist: false);
+        NotifyDisplayStateUpdated();
+        if (applyNow && _powerCtrl.IsOnAcPower() is bool onAc)
+            _ = ApplyPowerSourceAutomationAsync(onAc, isTransition: false);
+    }
+
+    public async Task ScanGpuRoutingAsync()
+    {
+        if (IsScanningGpuRouting) return;
+        IsScanningGpuRouting = true;
+        NotifyDisplayStateUpdated();
+        try
+        {
+            GpuRoutingSnapshot snap = await Task.Run(() =>
+                GpuRoutingInspector.Inspect(_pollNvml ? _nvmlReader : null, LatestSnapshot?.Ec, LatestSnapshot?.Gpu)).ConfigureAwait(false);
+            LastGpuRouting = snap;
+        }
+        finally
+        {
+            IsScanningGpuRouting = false;
+            NotifyDisplayStateUpdated();
+        }
+    }
+
+    public void OpenWindowsGraphicsSettings()
+    {
+        if (!GpuRoutingInspector.OpenWindowsGraphicsSettings(out string? err))
+            ToastRaised?.Invoke($"Could not open Graphics Settings: {err}");
+    }
+
+    public void OpenStateFolder()
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(AppSettingsStore.DefaultPath);
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ToastRaised?.Invoke($"Cannot open state folder: {ex.Message}");
+        }
+    }
+
+    public void UpdateAlertAudioSettings(Func<AlertAudioSettings, AlertAudioSettings> updater)
+    {
+        AlertAudioSettings updated = AppSettingsStore.SaveAlertAudioSettingsOnly(updater);
+        Coordinator.UpdateSettings(Coordinator.Settings with { AlertAudio = updated }, persist: false);
+        _trayManager.NotificationsEnabled = updated.TrayNotificationsEnabled;
+        if (LatestSnapshot != null)
+            _uiDispatcher?.BeginInvoke(() => TelemetryUpdated?.Invoke(LatestSnapshot));
+    }
+
+    public void TestAlertSound(string kind)
+    {
+        try
+        {
+            if (string.Equals(kind, "cutoff", StringComparison.OrdinalIgnoreCase))
+                SystemSounds.Hand.Play();
+            else
+                SystemSounds.Exclamation.Play();
+        }
+        catch { /* ignore */ }
+    }
+
+    private async Task ApplyPowerSourceAutomationAsync(bool onAc, bool isTransition)
+    {
+        if (Interlocked.CompareExchange(ref _displayAutoBusy, 1, 0) != 0)
+            return;
+        try
+        {
+            DisplayPowerSavingSettings dp = Coordinator.Settings.DisplayPower;
+            var notes = new List<string>();
+            await Task.Run(() =>
+            {
+                if (dp.AutoSwitchRefreshRate)
+                {
+                    int targetHz = onAc ? dp.AcRefreshRateHz : dp.BatteryRefreshRateHz;
+                    DisplayActionResult res = DisplayRefreshController.SetRefreshRate(targetHz);
+                    LastDisplayState = DisplayRefreshController.ReadState();
+                    if (res.Success) notes.Add($"{targetHz} Hz");
+                }
+
+                if (dp.AutoSwitchWindowsPowerMode)
+                {
+                    WindowsPowerModePreset targetMode = onAc ? dp.AcPowerMode : dp.BatteryPowerMode;
+                    WindowsPowerModeResult res = WindowsPowerModeController.SetPowerMode(targetMode);
+                    LastPowerModeState = WindowsPowerModeController.ReadState();
+                    if (res.Success) notes.Add(WindowsPowerModeController.FormatPresetName(targetMode));
+                }
+
+                if (dp.AutoDimOnBattery)
+                {
+                    if (!onAc && isTransition)
+                    {
+                        BrightnessState cur = DisplayBrightnessController.ReadBrightness();
+                        if (cur.IsAvailable && cur.CurrentPercent.HasValue)
+                        {
+                            int savedAc = cur.CurrentPercent.Value;
+                            DisplayPowerSavingSettings saved = AppSettingsStore.SaveDisplayPowerSettingsOnly(d => d with { LastAcBrightnessPercent = savedAc });
+                            Coordinator.UpdateSettings(Coordinator.Settings with { DisplayPower = saved }, persist: false);
+                        }
+                        BrightnessActionResult dimRes = DisplayBrightnessController.SetBrightness(dp.BatteryBrightnessPercent);
+                        LastBrightnessState = DisplayBrightnessController.ReadBrightness();
+                        if (dimRes.Success) notes.Add($"Brightness {dp.BatteryBrightnessPercent}%");
+                    }
+                    else if (onAc && isTransition && dp.LastAcBrightnessPercent.HasValue)
+                    {
+                        int restorePct = dp.LastAcBrightnessPercent.Value;
+                        BrightnessActionResult rRes = DisplayBrightnessController.SetBrightness(restorePct);
+                        LastBrightnessState = DisplayBrightnessController.ReadBrightness();
+                        if (rRes.Success) notes.Add($"Brightness restored {restorePct}%");
+                    }
+                }
+
+                if (dp.ApplyBatteryDisplaySleepTimeout && !onAc)
+                {
+                    DisplaySleepActionResult sleepRes = DisplayBrightnessController.SetBatteryDisplaySleepSeconds(dp.BatteryDisplaySleepSeconds);
+                    LastDisplaySleepState = DisplayBrightnessController.ReadDisplaySleepTimeouts();
+                    if (sleepRes.Success) notes.Add($"Sleep {dp.BatteryDisplaySleepSeconds / 60}m");
+                }
+            }).ConfigureAwait(false);
+
+            if (notes.Count > 0)
+            {
+                string summary = $"Auto ({(onAc ? "AC" : "Battery")}): {string.Join(" · ", notes)}";
+                LastDisplayActionStatus = summary;
+                _govLogger.WriteExecutionNote($"[POWER_SAVING] {summary}");
+                if (isTransition)
+                    _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke(summary));
+            }
+            NotifyDisplayStateUpdated();
+        }
+        finally
+        {
+            Volatile.Write(ref _displayAutoBusy, 0);
+        }
+    }
+
+    private void NotifyDisplayStateUpdated()
+    {
+        if (_uiDispatcher != null)
+            _uiDispatcher.BeginInvoke(() => DisplayStateUpdated?.Invoke());
+        else
+            DisplayStateUpdated?.Invoke();
     }
 
     private static void TryDeleteFile(string? path)

@@ -30,30 +30,16 @@
             <DockPanel LastChildFill="True">
                 <!-- Rail Footer -->
                 <Border DockPanel.Dock="Bottom" Background="{StaticResource BpRailHeaderBrush}" BorderBrush="{StaticResource BpRailBorderBrush}" BorderThickness="0,1,0,0" Padding="12">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Tray:" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <ComboBox x:Name="TrayBehaviorCombo" Grid.Column="1" SelectedIndex="{Binding TrayBehaviorIndex, Mode=TwoWay}"
-                                      FontFamily="Cascadia Mono, Consolas" FontSize="11" Padding="6,3">
-                                <ComboBoxItem Content="Close &amp; Min to Tray" />
-                                <ComboBoxItem Content="Close to Tray Only" />
-                            </ComboBox>
-                        </Grid>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Content="Relaunch Admin" Style="{StaticResource BpRailButton}" Command="{Binding RelaunchAdminCommand}"
-                                    Visibility="{Binding IsAdmin, Converter={StaticResource InvBoolToVis}}" />
-                            <Button Grid.Column="2" Content="Safe Exit" Style="{StaticResource BpDangerButton}" Command="{Binding SafeExitCommand}" />
-                        </Grid>
-                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Relaunch Admin" Style="{StaticResource BpRailButton}" Command="{Binding RelaunchAdminCommand}"
+                                Visibility="{Binding IsAdmin, Converter={StaticResource InvBoolToVis}}" />
+                        <Button Grid.Column="2" Content="Safe Exit" Style="{StaticResource BpDangerButton}" Command="{Binding SafeExitCommand}" />
+                    </Grid>
                 </Border>
 
                 <!-- Rail Main Content -->
@@ -162,7 +148,7 @@
                             </DockPanel>
                         </Button>
 
-                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="PowerBattery" Margin="0,0,0,12">
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="PowerBattery" Margin="0,0,0,3">
                             <Button.Tag>
                                 <Binding Path="IsPowerActive">
                                     <Binding.Converter>
@@ -174,7 +160,33 @@
                                 <Border DockPanel.Dock="Right" Background="#334155" Padding="5,1">
                                     <TextBlock Text="{Binding NavBattBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="9" FontWeight="Bold" />
                                 </Border>
-                                <TextBlock Text="05 // POWER &amp; BATTERY" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                                <TextBlock Text="05 // POWER &amp; DISPLAY" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="Settings" Margin="0,0,0,12">
+                            <Button.Tag>
+                                <Binding Path="IsSettingsActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:Heimdall.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Padding="5,1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#334155" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding NavSettingsMuted}" Value="True">
+                                                    <Setter Property="Background" Value="#B45309" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding NavSettingsBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="9" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="06 // SETTINGS" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
                             </DockPanel>
                         </Button>
 
@@ -489,10 +501,15 @@
                                              DataContext="{Binding TelemetryLogs}"
                                              Visibility="{Binding DataContext.IsLogsActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
 
-                    <!-- Page 05: Power & Battery (Increment 6) -->
+                    <!-- Page 05: Power & Display -->
                     <views:PowerBatteryPage x:Name="PowerBatteryPageView"
                                             DataContext="{Binding PowerBattery}"
                                             Visibility="{Binding DataContext.IsPowerActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+
+                    <!-- Page 06: Settings -->
+                    <views:SettingsPage x:Name="SettingsPageView"
+                                        DataContext="{Binding Settings}"
+                                        Visibility="{Binding DataContext.IsSettingsActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>

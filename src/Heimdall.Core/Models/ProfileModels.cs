@@ -356,6 +356,83 @@ public sealed record Stage7BootRecoverySettings
     }
 }
 
+/// <summary>
+/// Windows 11/10 overlay power mode presets (PowerSetActiveOverlayScheme).
+/// </summary>
+public enum WindowsPowerModePreset
+{
+    BestPowerEfficiency,
+    Balanced,
+    BestPerformance
+}
+
+/// <summary>
+/// Display refresh-rate, Windows power-mode, brightness, and display-sleep automation settings.
+/// </summary>
+public sealed record DisplayPowerSavingSettings
+{
+    public bool AutoSwitchRefreshRate { get; init; } = false;
+    public int AcRefreshRateHz { get; init; } = 165;
+    public int BatteryRefreshRateHz { get; init; } = 60;
+    public bool AutoSwitchWindowsPowerMode { get; init; } = false;
+    public WindowsPowerModePreset AcPowerMode { get; init; } = WindowsPowerModePreset.Balanced;
+    public WindowsPowerModePreset BatteryPowerMode { get; init; } = WindowsPowerModePreset.BestPowerEfficiency;
+    public bool AutoDimOnBattery { get; init; } = false;
+    public int BatteryBrightnessPercent { get; init; } = 35;
+    public int? LastAcBrightnessPercent { get; init; } = null;
+    public bool ApplyBatteryDisplaySleepTimeout { get; init; } = false;
+    public int BatteryDisplaySleepSeconds { get; init; } = 300;
+
+    public DisplayPowerSavingSettings Sanitize()
+    {
+        WindowsPowerModePreset safeAcMode = Enum.IsDefined(AcPowerMode)
+            ? AcPowerMode
+            : WindowsPowerModePreset.Balanced;
+        WindowsPowerModePreset safeDcMode = Enum.IsDefined(BatteryPowerMode)
+            ? BatteryPowerMode
+            : WindowsPowerModePreset.BestPowerEfficiency;
+
+        return this with
+        {
+            AcRefreshRateHz = Math.Clamp(AcRefreshRateHz, 30, 480),
+            BatteryRefreshRateHz = Math.Clamp(BatteryRefreshRateHz, 30, 480),
+            AcPowerMode = safeAcMode,
+            BatteryPowerMode = safeDcMode,
+            BatteryBrightnessPercent = Math.Clamp(BatteryBrightnessPercent, 10, 100),
+            LastAcBrightnessPercent = LastAcBrightnessPercent.HasValue
+                ? Math.Clamp(LastAcBrightnessPercent.Value, 0, 100)
+                : null,
+            BatteryDisplaySleepSeconds = Math.Clamp(BatteryDisplaySleepSeconds, 60, 3600)
+        };
+    }
+}
+
+/// <summary>
+/// Per-alert audio, taskbar flash, tray notification, and window-minimize preferences.
+/// </summary>
+public sealed record AlertAudioSettings
+{
+    public bool CutoffAlarmSoundEnabled { get; init; } = true;
+    public bool GovernorClampSoundEnabled { get; init; } = true;
+    public bool SensorFaultSoundEnabled { get; init; } = true;
+    public bool HardwareVerificationSoundEnabled { get; init; } = true;
+    public bool TaskbarFlashOnCutoff { get; init; } = true;
+    public bool TrayNotificationsEnabled { get; init; } = true;
+    public int TrayBehaviorIndex { get; init; } = 0;
+
+    [JsonIgnore]
+    public bool HasAnyMutedAudio =>
+        !CutoffAlarmSoundEnabled ||
+        !GovernorClampSoundEnabled ||
+        !SensorFaultSoundEnabled ||
+        !HardwareVerificationSoundEnabled;
+
+    public AlertAudioSettings Sanitize() => this with
+    {
+        TrayBehaviorIndex = Math.Clamp(TrayBehaviorIndex, 0, 1)
+    };
+}
+
 public sealed record SetupPreset
 {
     public const int MaxNameLength = 24;
@@ -370,6 +447,8 @@ public sealed record SetupPreset
     public bool FanReleaseLadderEnabled { get; init; } = true;
     public bool EnableCsvLogging { get; init; } = false;
     public bool EnableGovernorLogging { get; init; } = false;
+    public int? DisplayRefreshRateHz { get; init; } = null;
+    public WindowsPowerModePreset? WindowsPowerMode { get; init; } = null;
     public bool IsBuiltIn { get; init; } = false;
 
     [JsonIgnore]
@@ -416,6 +495,16 @@ public sealed record SetupPreset
             string fanDesc = FanProfile == FanProfileMode.Fixed ? $"Fixed {FixedFanDuty}/229" : FanProfile.ToString();
             string dynDesc = PowerProfile == PowerProfileId.Performance && PerformanceDisableDynamicBoost ? " · DynBoost OFF (95W)" : string.Empty;
             string govDesc = ArmGovernor ? (FanReleaseLadderEnabled ? "Gov ARMED (Ladder ON)" : "Gov ARMED (Ladder OFF)") : "Gov Log-Only";
+            string dispDesc = DisplayRefreshRateHz.HasValue ? $" · {DisplayRefreshRateHz.Value}Hz" : string.Empty;
+            string pmDesc = WindowsPowerMode.HasValue
+                ? WindowsPowerMode.Value switch
+                {
+                    WindowsPowerModePreset.BestPowerEfficiency => " · Win: Efficiency",
+                    WindowsPowerModePreset.Balanced => " · Win: Balanced",
+                    WindowsPowerModePreset.BestPerformance => " · Win: Best Perf",
+                    _ => string.Empty
+                }
+                : string.Empty;
             string logDesc = (EnableCsvLogging, EnableGovernorLogging) switch
             {
                 (true, true) => " · Logs: CSV+Gov",
@@ -423,7 +512,7 @@ public sealed record SetupPreset
                 (false, true) => " · Logs: Gov",
                 _ => string.Empty
             };
-            return $"{Name}: {PowerProfile} × {fanDesc}{dynDesc} · {govDesc}{logDesc}";
+            return $"{Name}: {PowerProfile} × {fanDesc}{dynDesc} · {govDesc}{dispDesc}{pmDesc}{logDesc}";
         }
     }
 
@@ -437,6 +526,10 @@ public sealed record SetupPreset
         FanProfileMode safeFan = Enum.IsDefined(FanProfile) ? FanProfile : FanProfileMode.Normal;
         int safeDuty = Math.Clamp(FixedFanDuty, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty);
         bool safeDynOff = safePower == PowerProfileId.Performance && PerformanceDisableDynamicBoost;
+        int? safeHz = DisplayRefreshRateHz.HasValue ? Math.Clamp(DisplayRefreshRateHz.Value, 30, 480) : null;
+        WindowsPowerModePreset? safePm = WindowsPowerMode.HasValue && Enum.IsDefined(WindowsPowerMode.Value)
+            ? WindowsPowerMode.Value
+            : null;
         string safeId = string.IsNullOrWhiteSpace(Id) ? SetupPresetCatalog.Slugify(safeName) : Id.Trim();
 
         return this with
@@ -446,7 +539,9 @@ public sealed record SetupPreset
             PowerProfile = safePower,
             FanProfile = safeFan,
             FixedFanDuty = safeDuty,
-            PerformanceDisableDynamicBoost = safeDynOff
+            PerformanceDisableDynamicBoost = safeDynOff,
+            DisplayRefreshRateHz = safeHz,
+            WindowsPowerMode = safePm
         };
     }
 }
@@ -461,7 +556,7 @@ public static class SetupPresetCatalog
         {
             Id = "daily",
             Name = "Daily",
-            PowerProfile = PowerProfileId.Balanced,
+            PowerProfile = PowerProfileId.Cool,
             FanProfile = FanProfileMode.Normal,
             FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
             PerformanceDisableDynamicBoost = false,
@@ -469,6 +564,8 @@ public static class SetupPresetCatalog
             FanReleaseLadderEnabled = true,
             EnableCsvLogging = false,
             EnableGovernorLogging = false,
+            DisplayRefreshRateHz = null,
+            WindowsPowerMode = null,
             IsBuiltIn = true
         },
         new SetupPreset
@@ -483,6 +580,8 @@ public static class SetupPresetCatalog
             FanReleaseLadderEnabled = true,
             EnableCsvLogging = false,
             EnableGovernorLogging = false,
+            DisplayRefreshRateHz = 60,
+            WindowsPowerMode = WindowsPowerModePreset.BestPowerEfficiency,
             IsBuiltIn = true
         },
         new SetupPreset
@@ -497,6 +596,8 @@ public static class SetupPresetCatalog
             FanReleaseLadderEnabled = true,
             EnableCsvLogging = false,
             EnableGovernorLogging = false,
+            DisplayRefreshRateHz = 165,
+            WindowsPowerMode = WindowsPowerModePreset.BestPerformance,
             IsBuiltIn = true
         },
         new SetupPreset
@@ -511,21 +612,24 @@ public static class SetupPresetCatalog
             FanReleaseLadderEnabled = true,
             EnableCsvLogging = false,
             EnableGovernorLogging = false,
+            DisplayRefreshRateHz = 165,
+            WindowsPowerMode = WindowsPowerModePreset.BestPerformance,
             IsBuiltIn = true
         }
     ];
 
     public static List<SetupPreset> SanitizeList(IEnumerable<SetupPreset>? items)
     {
-        if (items == null)
-            return CreateDefaults();
+        // Always keep built-in presets canonical so code updates replace stale saved built-ins.
+        List<SetupPreset> result = CreateDefaults();
+        var seenIds = new HashSet<string>(result.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
 
-        var result = new List<SetupPreset>();
-        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (items == null)
+            return result;
 
         foreach (SetupPreset? raw in items)
         {
-            if (raw == null) continue;
+            if (raw == null || raw.IsBuiltIn) continue;
             SetupPreset clean = raw.Sanitize();
             if (!seenIds.Add(clean.Id))
                 continue;
@@ -534,7 +638,7 @@ public static class SetupPresetCatalog
                 break;
         }
 
-        return result.Count == 0 ? CreateDefaults() : result;
+        return result;
     }
 
     public static string Slugify(string name)
@@ -582,7 +686,9 @@ public static class SetupPresetCatalog
         bool isGovernorArmed,
         bool ladderEnabled,
         bool csvLogging,
-        bool govLogging)
+        bool govLogging,
+        int? currentRefreshRateHz = null,
+        WindowsPowerModePreset? currentWindowsPowerMode = null)
     {
         if (setups == null) return null;
 
@@ -600,6 +706,10 @@ public static class SetupPresetCatalog
             if (s.ArmGovernor && s.FanReleaseLadderEnabled != ladderEnabled)
                 continue;
             if (s.EnableCsvLogging != csvLogging || s.EnableGovernorLogging != govLogging)
+                continue;
+            if (s.DisplayRefreshRateHz.HasValue && currentRefreshRateHz.HasValue && s.DisplayRefreshRateHz.Value != currentRefreshRateHz.Value)
+                continue;
+            if (s.WindowsPowerMode.HasValue && currentWindowsPowerMode.HasValue && s.WindowsPowerMode.Value != currentWindowsPowerMode.Value)
                 continue;
             return s.Id;
         }
@@ -629,6 +739,8 @@ public sealed record AppSettingsV2
     public ThermalGuardSettings ThermalGuard { get; init; } = new();
     public HotkeyBindingSettings MarkEventHotkey { get; init; } = HotkeyBindingSettings.CreateDefault();
     public Stage7BootRecoverySettings Stage7 { get; init; } = new();
+    public DisplayPowerSavingSettings DisplayPower { get; init; } = new();
+    public AlertAudioSettings AlertAudio { get; init; } = new();
     public List<SetupPreset> Setups { get; init; } = SetupPresetCatalog.CreateDefaults();
 
     /// <summary>
@@ -690,6 +802,8 @@ public sealed record AppSettingsV2
             ? MarkEventHotkey
             : HotkeyBindingSettings.CreateDefault();
         Stage7BootRecoverySettings safeStage7 = (Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
+        DisplayPowerSavingSettings safeDisplayPower = (DisplayPower ?? new DisplayPowerSavingSettings()).Sanitize();
+        AlertAudioSettings safeAlertAudio = (AlertAudio ?? new AlertAudioSettings()).Sanitize();
         List<SetupPreset> safeSetups = SetupPresetCatalog.SanitizeList(Setups);
 
         return this with
@@ -706,6 +820,8 @@ public sealed record AppSettingsV2
             ThermalGuard = safeGuard,
             MarkEventHotkey = safeHotkey,
             Stage7 = safeStage7,
+            DisplayPower = safeDisplayPower,
+            AlertAudio = safeAlertAudio,
             Setups = safeSetups
         };
     }

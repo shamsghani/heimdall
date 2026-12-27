@@ -156,7 +156,10 @@ public sealed class HardwareReconciler : IDisposable
     private DateTime _lastFanRetryUtc = DateTime.MinValue;
     private DateTime _lastGpuRetryUtc = DateTime.MinValue;
     private DateTime _lastCpuRetryUtc = DateTime.MinValue;
+    private DateTime _lastProfileCapRetryUtc = DateTime.MinValue;
     private DateTime _lastDynRetryUtc = DateTime.MinValue;
+    private CpuFreqCapProfile? _lastAttemptedProfileAcCaps;
+    private CpuFreqCapProfile? _lastAttemptedProfileDcCaps;
     private int? _lastObservedFixedFanStatus;
     private int? _previousAppliedFixedFanDuty;
 
@@ -178,6 +181,8 @@ public sealed class HardwareReconciler : IDisposable
     public bool FixedFanVerified { get; private set; }
     public bool CpuClampApplied { get; private set; }
     public CpuFreqCapProfile? AppliedCpuCaps { get; private set; }
+    public CpuFreqCapProfile? AppliedProfileAcCaps { get; private set; }
+    public CpuFreqCapProfile? AppliedProfileDcCaps { get; private set; }
     public bool GpuLockApplied { get; private set; }
     public bool GpuLockVerified { get; private set; }
     public int? AppliedGpuMaxMHz { get; private set; }
@@ -439,10 +444,22 @@ public sealed class HardwareReconciler : IDisposable
                 notes.Add($"Activated '{WindowsPowerController.ManagedPlanName}' plan ({ManagedPlanGuid}) prior to AC+DC profile write.");
             }
 
+            _lastAttemptedProfileAcCaps = desired.EffectiveAcCpuCaps;
+            _lastAttemptedProfileDcCaps = desired.EffectiveDcCpuCaps;
+            _lastProfileCapRetryUtc = nowUtc;
             var (acRes, dcRes) = _adapter.ApplyProfileBothSources(ManagedPlanGuid, desired.EffectiveAcCpuCaps, desired.EffectiveDcCpuCaps);
             notes.Add($"CPU caps (PROFILE AC+DC): AC={acRes.Message} | DC={dcRes.Message}");
-            if (!(acRes.Success && acRes.Verified && dcRes.Success && dcRes.Verified))
+            if (acRes.Success && acRes.Verified && dcRes.Success && dcRes.Verified)
+            {
+                AppliedProfileAcCaps = desired.EffectiveAcCpuCaps;
+                AppliedProfileDcCaps = desired.EffectiveDcCpuCaps;
+            }
+            else
+            {
+                AppliedProfileAcCaps = null;
+                AppliedProfileDcCaps = null;
                 cpuWarn = $"CPU profile cap verification incomplete: AC={acRes.Message} | DC={dcRes.Message}";
+            }
 
             SyncWatchdog(desired.NormalAcCpuCaps, desired.NormalDcCpuCaps);
             return new ReconcileResult
@@ -631,6 +648,10 @@ public sealed class HardwareReconciler : IDisposable
         AppliedFanMode = FanProfileMode.Normal;
         AppliedFixedFanDuty = null;
         _previousAppliedFixedFanDuty = null;
+        AppliedProfileAcCaps = null;
+        AppliedProfileDcCaps = null;
+        _lastAttemptedProfileAcCaps = null;
+        _lastAttemptedProfileDcCaps = null;
         ConsecutiveFanDriftCount = 0;
         LastExternalFanWarning = null;
         SyncWatchdog(normalAcCaps, normalDcCaps);
@@ -843,6 +864,57 @@ public sealed class HardwareReconciler : IDisposable
                 SyncWatchdog(desired.NormalAcCpuCaps, desired.NormalDcCpuCaps);
                 return true;
             }
+
+            if (desired.NeedsManagedPowerPlan &&
+                (AppliedProfileAcCaps != desired.EffectiveAcCpuCaps || AppliedProfileDcCaps != desired.EffectiveDcCpuCaps))
+            {
+                bool capsChangedSinceAttempt =
+                    _lastAttemptedProfileAcCaps != desired.EffectiveAcCpuCaps ||
+                    _lastAttemptedProfileDcCaps != desired.EffectiveDcCpuCaps;
+                if (!capsChangedSinceAttempt && (nowUtc - _lastProfileCapRetryUtc) < RetryCooldown)
+                    return false;
+
+                _lastAttemptedProfileAcCaps = desired.EffectiveAcCpuCaps;
+                _lastAttemptedProfileDcCaps = desired.EffectiveDcCpuCaps;
+                _lastProfileCapRetryUtc = nowUtc;
+
+                if (ManagedPlanGuid == Guid.Empty || !_adapter.GetActivePlan(out Guid curGuid, out _) || curGuid != ManagedPlanGuid)
+                {
+                    if (!autoReclaimExternalPlan && ManagedPlanGuid != Guid.Empty)
+                    {
+                        warning = $"'{WindowsPowerController.ManagedPlanName}' plan not active and auto-reclaim disabled.";
+                        notes.Add(warning);
+                        return true;
+                    }
+
+                    PlanEnsureResult ensure = _adapter.EnsureAndActivateManagedPlan(
+                        basePlanName,
+                        OriginalPlanGuid != Guid.Empty ? OriginalPlanGuid.ToString() : null);
+                    if (!ensure.Success || ensure.ManagedPlanGuid == Guid.Empty)
+                    {
+                        warning = $"Cannot sync profile CPU caps: '{WindowsPowerController.ManagedPlanName}' plan not active ({ensure.Message})";
+                        notes.Add($"CPU cap FAILED: {warning}");
+                        return true;
+                    }
+                    ManagedPlanGuid = ensure.ManagedPlanGuid;
+                    notes.Add($"Activated '{WindowsPowerController.ManagedPlanName}' plan ({ManagedPlanGuid}) prior to profile AC+DC sync.");
+                }
+
+                var (acRes, dcRes) = _adapter.ApplyProfileBothSources(ManagedPlanGuid, desired.EffectiveAcCpuCaps, desired.EffectiveDcCpuCaps);
+                notes.Add($"CPU caps (PROFILE SYNC AC+DC): AC={acRes.Message} | DC={dcRes.Message}");
+                if (acRes.Success && acRes.Verified && dcRes.Success && dcRes.Verified)
+                {
+                    AppliedProfileAcCaps = desired.EffectiveAcCpuCaps;
+                    AppliedProfileDcCaps = desired.EffectiveDcCpuCaps;
+                }
+                else
+                {
+                    warning = $"CPU profile cap sync incomplete: AC={acRes.Message} | DC={dcRes.Message}";
+                }
+
+                SyncWatchdog(desired.NormalAcCpuCaps, desired.NormalDcCpuCaps);
+                return true;
+            }
             return false;
         }
 
@@ -908,6 +980,14 @@ public sealed class HardwareReconciler : IDisposable
         {
             CpuClampApplied = desired.CpuClampActive;
             AppliedCpuCaps = new CpuFreqCapProfile(res.RequestedFreqMaxMHz, res.RequestedFreqMax1MHz);
+            if (desired.CpuClampActive)
+            {
+                // Clamp replaced profile caps on the active source; force profile sync on release if needed.
+                AppliedProfileAcCaps = null;
+                AppliedProfileDcCaps = null;
+                _lastAttemptedProfileAcCaps = null;
+                _lastAttemptedProfileDcCaps = null;
+            }
         }
         else
         {
@@ -915,6 +995,7 @@ public sealed class HardwareReconciler : IDisposable
             AppliedCpuCaps = null;
             warning = $"CPU cap verification failed: {res.Message}";
         }
+        SyncWatchdog(desired.NormalAcCpuCaps, desired.NormalDcCpuCaps);
     }
 
     private void RestoreBothCpuCapsInternal(
@@ -956,8 +1037,19 @@ public sealed class HardwareReconciler : IDisposable
         notes.Add($"CPU caps (PROFILE AC+DC): AC={acRes.Message} | DC={dcRes.Message}");
         CpuClampApplied = false;
         AppliedCpuCaps = null;
-        if (!(acRes.Success && acRes.Verified && dcRes.Success && dcRes.Verified))
+        if (acRes.Success && acRes.Verified && dcRes.Success && dcRes.Verified)
+        {
+            AppliedProfileAcCaps = acCaps;
+            AppliedProfileDcCaps = dcCaps;
+            _lastAttemptedProfileAcCaps = acCaps;
+            _lastAttemptedProfileDcCaps = dcCaps;
+        }
+        else
+        {
+            AppliedProfileAcCaps = null;
+            AppliedProfileDcCaps = null;
             warning = $"CPU profile restore verification incomplete: AC={acRes.Message} | DC={dcRes.Message}";
+        }
     }
 
     private bool ReconcileFans(HardwareDesiredState desired, EcTelemetry realEc, DateTime nowUtc, List<string> notes)
@@ -1161,6 +1253,10 @@ public sealed class HardwareReconciler : IDisposable
             }
             CpuClampApplied = false;
             AppliedCpuCaps = null;
+            AppliedProfileAcCaps = null;
+            AppliedProfileDcCaps = null;
+            _lastAttemptedProfileAcCaps = null;
+            _lastAttemptedProfileDcCaps = null;
 
             if (originalPlanGuid == Guid.Empty)
                 return (true, "Original plan GUID not set — restored to unmanaged mode.");
