@@ -114,6 +114,7 @@ public sealed record HwinfoTelemetry
     public bool? ProchotActive { get; init; }
     public bool? PowerLimitExceeded { get; init; }
     public string ThrottleSummary { get; init; } = string.Empty;
+    public string SourceSummary { get; init; } = string.Empty;
     public IReadOnlyDictionary<string, double> AuxTempsC { get; init; } = new Dictionary<string, double>();
     public string AuxTempsSummary { get; init; } = string.Empty;
 }

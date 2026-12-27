@@ -356,6 +356,7 @@ internal static class Program
     {
         using var wmi = new GigabyteWmiReader();
         using var nvml = noNvml ? null : new NvmlReader();
+        using var nvapi = noNvml ? null : new NvApiThermalReader();
         using var clockReader = new PassiveCoreClockReader();
         using var hwinfoReader = new HwinfoSharedMemoryReader();
         var companionDetector = new CompanionProcessDetector();
@@ -379,7 +380,7 @@ internal static class Program
         {
             string? acceptedBios = AppSettingsStore.LoadV2().Stage7?.AcceptedBiosVersion;
             HardwareCompatibilityResult hwCompat = HardwareCompatibilityGate.EvaluateLive(acceptedBiosVersion: acceptedBios);
-            TelemetrySnapshot snap = Capture(wmi, nvml, powerReader, clockReader, hwinfoReader, companionDetector, guard);
+            TelemetrySnapshot snap = Capture(wmi, nvml, nvapi, powerReader, clockReader, hwinfoReader, companionDetector, guard);
             logger.Write(snap);
             PrintSnapshotBlock(snap, wmi);
             Console.WriteLine();
@@ -401,7 +402,7 @@ internal static class Program
 
         while (!cts.Token.IsCancellationRequested)
         {
-            TelemetrySnapshot snap = Capture(wmi, nvml, powerReader, clockReader, hwinfoReader, companionDetector, guard);
+            TelemetrySnapshot snap = Capture(wmi, nvml, nvapi, powerReader, clockReader, hwinfoReader, companionDetector, guard);
             logger.Write(snap);
 
             string time = snap.TimestampLocal.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
@@ -543,6 +544,7 @@ internal static class Program
     private static TelemetrySnapshot Capture(
         GigabyteWmiReader wmi,
         NvmlReader? nvml,
+        NvApiThermalReader? nvapi,
         WindowsPowerReader powerReader,
         PassiveCoreClockReader clockReader,
         HwinfoSharedMemoryReader hwinfoReader,
@@ -554,7 +556,9 @@ internal static class Program
         GpuTelemetry gpu = nvml?.ReadSnapshot() ?? new GpuTelemetry { IsAvailable = false, Error = "NVML disabled (--no-nvml)" };
         PowerPlanTelemetry power = powerReader.ReadSnapshot();
         CpuClockTelemetry clocks = clockReader.ReadSnapshot();
-        HwinfoTelemetry hwinfo = hwinfoReader.ReadSnapshot();
+        NvApiThermalSnapshot? nvapiSnap = (nvapi != null && !ec.GpuTempSleeping) ? nvapi.ReadSnapshot(gpu.Name) : null;
+        HwinfoTelemetry rawHwinfo = hwinfoReader.ReadSnapshot();
+        HwinfoTelemetry hwinfo = ExtendedTelemetryMerger.Merge(nvapiSnap, null, rawHwinfo);
         CompanionAppsStatus apps = companionDetector.GetSnapshot(nowUtc);
         var (state, msg) = guard.Evaluate(ec, gpu, hwinfo);
 
@@ -631,9 +635,13 @@ internal static class Program
         if (s.CpuClocks.IsAvailable)
             Console.WriteLine($"  LiveClocks : P max/avg={s.CpuClocks.PcoreMaxMHz}/{s.CpuClocks.PcoreAvgMHz} MHz | E max/avg={s.CpuClocks.EcoreMaxMHz}/{s.CpuClocks.EcoreAvgMHz} MHz");
         Console.WriteLine();
-        Console.WriteLine("[HWiNFO64 Shared Memory]");
+        Console.WriteLine("[Extended Sensors (Native NVAPI / HWiNFO SHM)]");
         if (s.Hwinfo.IsAvailable)
+        {
+            string src = string.IsNullOrWhiteSpace(s.Hwinfo.SourceSummary) ? "HWiNFO SHM" : s.Hwinfo.SourceSummary;
+            Console.WriteLine($"  Source     : {src}");
             Console.WriteLine($"  Pkg/CoreMax: {s.Hwinfo.CpuPackageTempC} C / {s.Hwinfo.CoreMaxTempC} C | PkgPower={s.Hwinfo.CpuPackagePowerW} W | GPU Hotspot={s.Hwinfo.GpuHotspotTempC} C | GPU MemJunc={s.Hwinfo.GpuMemoryJunctionTempC} C | Flags={s.Hwinfo.ThrottleSummary}");
+        }
         else
             Console.WriteLine($"  Status     : {s.Hwinfo.Error}");
         Console.WriteLine();
@@ -653,6 +661,7 @@ internal static class Program
 
         using var wmi = new GigabyteWmiReader();
         using var nvml = noNvml ? null : new NvmlReader();
+        using var nvapi = noNvml ? null : new NvApiThermalReader();
         using var clockReader = new PassiveCoreClockReader();
         using var hwinfoReader = new HwinfoSharedMemoryReader();
         var companionDetector = new CompanionProcessDetector();

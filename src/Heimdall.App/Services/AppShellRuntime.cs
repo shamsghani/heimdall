@@ -30,6 +30,8 @@ public sealed class AppShellRuntime : IDisposable
     private readonly GigabyteWmiReader _wmiReader = new();
     private readonly GigabyteWmiWriter _wmiWriter = new();
     private readonly NvmlReader _nvmlReader = new();
+    private readonly NvApiThermalReader _nvApiReader = new();
+    private readonly PawnIoIntelMsrReader _pawnIoReader = new();
     private readonly WindowsPowerReader _powerReader = new();
     private readonly PassiveCoreClockReader _clockReader = new();
     private readonly HwinfoSharedMemoryReader _hwinfoReader = new();
@@ -149,6 +151,12 @@ public sealed class AppShellRuntime : IDisposable
     public GpuRoutingSnapshot? LastGpuRouting { get; private set; }
     public string? LastDisplayActionStatus { get; private set; }
     public bool IsScanningGpuRouting { get; private set; }
+    public NvApiThermalSnapshot? LastNvApiSnapshot { get; private set; }
+    public PawnIoCpuSnapshot? LastPawnIoSnapshot { get; private set; }
+    public PawnIoDriverStatus? LastPawnIoDriverStatus { get; private set; }
+    public bool IsHwinfoShmLive { get; private set; }
+    private bool _startedPawnIoService;
+    private bool _pawnIoBusy;
     private bool? _lastAutomatedOnAc;
     private int _displayAutoBusy;
     private CpuFreqCapProfile? _lastPersistedNormalAcCaps;
@@ -311,6 +319,7 @@ public sealed class AppShellRuntime : IDisposable
         CheckStaleGpuLockOnStartup();
         _ = QueryAutostartStatusAsync();
         _ = RefreshDisplayAndPowerStatesAsync(runGpuScan: true);
+        _ = InitializeNativeSensorsOnStartAsync();
         if (IsAdmin)
             RefreshFanCurve();
         _pollTimer.Start();
@@ -1402,7 +1411,17 @@ public sealed class AppShellRuntime : IDisposable
                 : new GpuTelemetry { IsAvailable = false, Error = "NVML polling paused" };
             PowerPlanTelemetry power = _powerReader.ReadSnapshot();
             CpuClockTelemetry clocks = _clockReader.ReadSnapshot();
-            HwinfoTelemetry hwinfo = _hwinfoReader.ReadSnapshot();
+            NvApiThermalSnapshot? nvapiSnap = (Coordinator.Settings.SensorSources.EnableNativeNvApi && _pollNvml && !ec.GpuTempSleeping)
+                ? _nvApiReader.ReadSnapshot(gpu.Name)
+                : null;
+            LastNvApiSnapshot = nvapiSnap;
+            PawnIoCpuSnapshot? pawnSnap = (Coordinator.Settings.SensorSources.EnablePawnIoCpuMsr && _pawnIoReader.IsOpen)
+                ? _pawnIoReader.ReadSnapshot()
+                : null;
+            LastPawnIoSnapshot = pawnSnap;
+            HwinfoTelemetry rawHwinfo = _hwinfoReader.ReadSnapshot();
+            IsHwinfoShmLive = rawHwinfo.IsAvailable;
+            HwinfoTelemetry hwinfo = ExtendedTelemetryMerger.Merge(nvapiSnap, pawnSnap, rawHwinfo);
             CompanionAppsStatus apps = _companionDetector.GetSnapshot(nowUtc);
             bool onAc = power.OnAcPower ?? true;
             LastAcDrainState = _acDrainTracker.Update(nowUtc, power.OnAcPower, power.BatteryRateWatts, power.BatteryRemainingMWh);
@@ -1656,6 +1675,12 @@ public sealed class AppShellRuntime : IDisposable
 
         _csvLogger.Dispose();
         _govLogger.Dispose();
+        _pawnIoReader.Close();
+        if (_startedPawnIoService)
+        {
+            _startedPawnIoService = false;
+            try { _ = PawnIoServiceManager.StopAndEnsureDemandStart(out _); } catch { /* best-effort */ }
+        }
     }
 
     public void Dispose()
@@ -1671,6 +1696,8 @@ public sealed class AppShellRuntime : IDisposable
         _wmiWriter.Dispose();
         _wmiReader.Dispose();
         _nvmlReader.Dispose();
+        _nvApiReader.Dispose();
+        _pawnIoReader.Dispose();
         _hwinfoReader.Dispose();
     }
 
@@ -2371,6 +2398,145 @@ public sealed class AppShellRuntime : IDisposable
                 SystemSounds.Exclamation.Play();
         }
         catch { /* ignore */ }
+    }
+
+    public void SetNativeNvApiEnabled(bool enabled)
+    {
+        SensorSourceSettings updated = AppSettingsStore.SaveSensorSourcesOnly(s => s with { EnableNativeNvApi = enabled });
+        Coordinator.UpdateSettings(Coordinator.Settings with { SensorSources = updated }, persist: false);
+        if (!enabled)
+            LastNvApiSnapshot = null;
+        ToastRaised?.Invoke(enabled
+            ? "Native NVAPI GPU Hotspot/MemJunc enabled (zero driver)."
+            : "Native NVAPI disabled (will use HWiNFO SHM if running).");
+        PollOnce();
+    }
+
+    public async Task RefreshPawnIoStatusAsync()
+    {
+        PawnIoDriverStatus status = await Task.Run(PawnIoServiceManager.QueryStatus).ConfigureAwait(false);
+        LastPawnIoDriverStatus = status;
+        NotifyDisplayStateUpdated();
+    }
+
+    public void OpenPawnIoInstallPage()
+    {
+        if (!PawnIoServiceManager.OpenOfficialReleasePage(out string? err))
+            ToastRaised?.Invoke($"Could not open PawnIO releases page: {err}");
+    }
+
+    public async Task SetPawnIoCpuMsrEnabledAsync(bool enabled)
+    {
+        if (_pawnIoBusy) return;
+        _pawnIoBusy = true;
+        try
+        {
+            if (!enabled)
+            {
+                _pawnIoReader.Close();
+                LastPawnIoSnapshot = null;
+                SensorSourceSettings offSettings = AppSettingsStore.SaveSensorSourcesOnly(s => s with { EnablePawnIoCpuMsr = false });
+                Coordinator.UpdateSettings(Coordinator.Settings with { SensorSources = offSettings }, persist: false);
+                string stopMsg = "PawnIO CPU MSRs OFF.";
+                if (IsAdmin)
+                {
+                    await Task.Run(() =>
+                    {
+                        _ = PawnIoServiceManager.StopAndEnsureDemandStart(out string sm);
+                        stopMsg = sm;
+                        _startedPawnIoService = false;
+                        LastPawnIoDriverStatus = PawnIoServiceManager.QueryStatus();
+                    }).ConfigureAwait(false);
+                }
+                NotifyDisplayStateUpdated();
+                _uiDispatcher?.BeginInvoke(() =>
+                {
+                    ToastRaised?.Invoke($"{stopMsg} Note: FACEIT AC may require a reboot if PawnIO was loaded earlier this boot.");
+                    PollOnce();
+                });
+                return;
+            }
+
+            if (!IsAdmin)
+            {
+                _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke("Run Heimdall as Administrator to enable PawnIO CPU MSRs."));
+                NotifyDisplayStateUpdated();
+                return;
+            }
+
+            PawnIoDriverStatus status = await Task.Run(PawnIoServiceManager.QueryStatus).ConfigureAwait(false);
+            LastPawnIoDriverStatus = status;
+            if (!status.IsInstalled)
+            {
+                SensorSourceSettings stayOff = AppSettingsStore.SaveSensorSourcesOnly(s => s with { EnablePawnIoCpuMsr = false });
+                Coordinator.UpdateSettings(Coordinator.Settings with { SensorSources = stayOff }, persist: false);
+                NotifyDisplayStateUpdated();
+                _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke("PawnIO is not installed. Run scripts\\install-pawnio.ps1 as Admin or click PawnIO Setup."));
+                return;
+            }
+
+            bool wasRunning = status.IsRunning;
+            string? openErr = null;
+            bool opened = await Task.Run(() =>
+            {
+                if (!PawnIoServiceManager.EnsureDemandStartAndStart(out string startMsg))
+                {
+                    openErr = startMsg;
+                    return false;
+                }
+                if (!wasRunning)
+                    _startedPawnIoService = true;
+
+                bool ok = _pawnIoReader.TryOpen(null, out openErr);
+                LastPawnIoDriverStatus = PawnIoServiceManager.QueryStatus();
+                return ok;
+            }).ConfigureAwait(false);
+
+            if (opened)
+            {
+                SensorSourceSettings onSettings = AppSettingsStore.SaveSensorSourcesOnly(s => s with { EnablePawnIoCpuMsr = true });
+                Coordinator.UpdateSettings(Coordinator.Settings with { SensorSources = onSettings }, persist: false);
+                _govLogger.WriteExecutionNote("[PAWNIO] Enabled native IntelMSR reader (DEMAND_START).");
+                NotifyDisplayStateUpdated();
+                _uiDispatcher?.BeginInvoke(() =>
+                {
+                    ToastRaised?.Invoke("PawnIO Intel CPU MSRs enabled (live).");
+                    PollOnce();
+                });
+            }
+            else
+            {
+                _uiDispatcher?.BeginInvoke(() => ToastRaised?.Invoke($"PawnIO failed to open: {openErr}"));
+                NotifyDisplayStateUpdated();
+            }
+        }
+        finally
+        {
+            _pawnIoBusy = false;
+        }
+    }
+
+    private async Task InitializeNativeSensorsOnStartAsync()
+    {
+        PawnIoDriverStatus status = await Task.Run(PawnIoServiceManager.QueryStatus).ConfigureAwait(false);
+        LastPawnIoDriverStatus = status;
+        if (Coordinator.Settings.SensorSources.EnablePawnIoCpuMsr && IsAdmin && status.IsInstalled)
+        {
+            bool wasRunning = status.IsRunning;
+            await Task.Run(() =>
+            {
+                if (PawnIoServiceManager.EnsureDemandStartAndStart(out _))
+                {
+                    if (!wasRunning) _startedPawnIoService = true;
+                    if (_pawnIoReader.TryOpen(null, out string? openErr))
+                        _govLogger.WriteExecutionNote("[PAWNIO] Auto-opened IntelMSR reader (opt-in enabled).");
+                    else
+                        _govLogger.WriteExecutionNote($"[PAWNIO] Auto-open failed: {openErr}");
+                    LastPawnIoDriverStatus = PawnIoServiceManager.QueryStatus();
+                }
+            }).ConfigureAwait(false);
+        }
+        NotifyDisplayStateUpdated();
     }
 
     private async Task ApplyPowerSourceAutomationAsync(bool onAc, bool isTransition)

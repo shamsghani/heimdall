@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows.Input;
+using Heimdall.Core.Hardware;
 using Heimdall.Core.Models;
 using Heimdall.Core.Services;
 
@@ -22,6 +23,9 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly Action _onAcceptBiosRisk;
     private readonly Action _onOpenStateFolder;
     private readonly Action _onOpenHotkeyConfigPage;
+    private readonly Action<bool> _onSetNativeNvApi;
+    private readonly Action<bool> _onSetPawnIoMsr;
+    private readonly Action _onOpenPawnIoSetup;
     private bool _suppressCallbacks;
 
     // 06.1 Alerts & Audio
@@ -56,6 +60,12 @@ public sealed class SettingsViewModel : ObservableObject
     private string _acceptBiosButtonText = "Accept BIOS Risk";
     private string _hwinfoStatusText = "HWiNFO64 SHM: checking...";
     private bool _hwinfoAvailable;
+    private bool _enableNativeNvApi = true;
+    private string _nativeNvApiStatusText = "Checking NVAPI...";
+    private bool _enablePawnIoCpuMsr;
+    private string _pawnIoBadgeText = "OFF";
+    private bool _pawnIoLive;
+    private string _pawnIoStatusText = "Checking PawnIO service...";
 
     // 06.4 Hotkeys & State
     private string _hotkeyStatusLabel = "Ctrl+Shift+M (Registered)";
@@ -229,6 +239,28 @@ public sealed class SettingsViewModel : ObservableObject
     public string AcceptBiosButtonText { get => _acceptBiosButtonText; set => SetProperty(ref _acceptBiosButtonText, value); }
     public string HwinfoStatusText { get => _hwinfoStatusText; set => SetProperty(ref _hwinfoStatusText, value); }
     public bool HwinfoAvailable { get => _hwinfoAvailable; set => SetProperty(ref _hwinfoAvailable, value); }
+    public bool EnableNativeNvApi
+    {
+        get => _enableNativeNvApi;
+        set
+        {
+            if (SetProperty(ref _enableNativeNvApi, value) && !_suppressCallbacks)
+                _onSetNativeNvApi(value);
+        }
+    }
+    public string NativeNvApiStatusText { get => _nativeNvApiStatusText; set => SetProperty(ref _nativeNvApiStatusText, value); }
+    public bool EnablePawnIoCpuMsr
+    {
+        get => _enablePawnIoCpuMsr;
+        set
+        {
+            if (SetProperty(ref _enablePawnIoCpuMsr, value) && !_suppressCallbacks)
+                _onSetPawnIoMsr(value);
+        }
+    }
+    public string PawnIoBadgeText { get => _pawnIoBadgeText; set => SetProperty(ref _pawnIoBadgeText, value); }
+    public bool PawnIoLive { get => _pawnIoLive; set => SetProperty(ref _pawnIoLive, value); }
+    public string PawnIoStatusText { get => _pawnIoStatusText; set => SetProperty(ref _pawnIoStatusText, value); }
 
     public string HotkeyStatusLabel { get => _hotkeyStatusLabel; set => SetProperty(ref _hotkeyStatusLabel, value); }
     public bool HotkeyRegistered { get => _hotkeyRegistered; set => SetProperty(ref _hotkeyRegistered, value); }
@@ -243,6 +275,7 @@ public sealed class SettingsViewModel : ObservableObject
     public ICommand AcceptBiosRiskCommand { get; }
     public ICommand OpenStateFolderCommand { get; }
     public ICommand OpenHotkeyConfigCommand { get; }
+    public ICommand OpenPawnIoSetupCommand { get; }
 
     public SettingsViewModel(
         Action<Func<AlertAudioSettings, AlertAudioSettings>> onUpdateAlertAudio,
@@ -254,7 +287,10 @@ public sealed class SettingsViewModel : ObservableObject
         Action onResetBootLoopBreaker,
         Action onAcceptBiosRisk,
         Action onOpenStateFolder,
-        Action onOpenHotkeyConfigPage)
+        Action onOpenHotkeyConfigPage,
+        Action<bool>? onSetNativeNvApi = null,
+        Action<bool>? onSetPawnIoMsr = null,
+        Action? onOpenPawnIoSetup = null)
     {
         _onUpdateAlertAudio = onUpdateAlertAudio;
         _onTestSound = onTestSound;
@@ -266,6 +302,9 @@ public sealed class SettingsViewModel : ObservableObject
         _onAcceptBiosRisk = onAcceptBiosRisk;
         _onOpenStateFolder = onOpenStateFolder;
         _onOpenHotkeyConfigPage = onOpenHotkeyConfigPage;
+        _onSetNativeNvApi = onSetNativeNvApi ?? (_ => { });
+        _onSetPawnIoMsr = onSetPawnIoMsr ?? (_ => { });
+        _onOpenPawnIoSetup = onOpenPawnIoSetup ?? (() => { });
 
         Version? v = Assembly.GetEntryAssembly()?.GetName().Version;
         _appVersionText = v != null ? $"v{v.Major}.{v.Minor}.{v.Build}" : "v0.7.x";
@@ -278,6 +317,7 @@ public sealed class SettingsViewModel : ObservableObject
         AcceptBiosRiskCommand = new RelayCommand(_onAcceptBiosRisk);
         OpenStateFolderCommand = new RelayCommand(_onOpenStateFolder);
         OpenHotkeyConfigCommand = new RelayCommand(_onOpenHotkeyConfigPage);
+        OpenPawnIoSetupCommand = new RelayCommand(_onOpenPawnIoSetup);
     }
 
     public void UpdateFromSettingsAndTelemetry(
@@ -314,12 +354,57 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             HwinfoAvailable = snap.Hwinfo.IsAvailable;
+            string srcTag = string.IsNullOrWhiteSpace(snap.Hwinfo.SourceSummary) ? string.Empty : $" [{snap.Hwinfo.SourceSummary}]";
             HwinfoStatusText = snap.Hwinfo.IsAvailable
-                ? $"CONNECTED (Pkg {snap.Hwinfo.CpuPackageTempC?.ToString("F0") ?? "--"}°C · Hotspot {snap.Hwinfo.GpuHotspotTempC?.ToString("F1") ?? "--"}°C · MemJunc {snap.Hwinfo.GpuMemoryJunctionTempC?.ToString("F1") ?? "--"}°C)"
+                ? $"CONNECTED{srcTag} (Pkg {snap.Hwinfo.CpuPackageTempC?.ToString("F0") ?? "--"}°C · Hotspot {snap.Hwinfo.GpuHotspotTempC?.ToString("F1") ?? "--"}°C · MemJunc {snap.Hwinfo.GpuMemoryJunctionTempC?.ToString("F1") ?? "--"}°C)"
                 : (string.IsNullOrWhiteSpace(snap.Hwinfo.Error) ? "DISCONNECTED (optional — enable Shared Memory in HWiNFO64)" : snap.Hwinfo.Error!);
 
             HotkeyRegistered = hotkeyRegistered;
             HotkeyStatusLabel = hotkeyRegistered ? $"{hotkeyDisplayLabel} (Registered)" : $"{hotkeyDisplayLabel} (Unavailable / Conflict)";
+        }
+        finally
+        {
+            _suppressCallbacks = false;
+        }
+    }
+
+    public void UpdateNativeSensorState(
+        SensorSourceSettings sensorSources,
+        NvApiThermalSnapshot? nvapiSnap,
+        PawnIoDriverStatus? pawnStatus,
+        PawnIoCpuSnapshot? pawnSnap,
+        bool dgpuSleeping)
+    {
+        _suppressCallbacks = true;
+        try
+        {
+            EnableNativeNvApi = sensorSources.EnableNativeNvApi;
+            if (!sensorSources.EnableNativeNvApi)
+                NativeNvApiStatusText = "Disabled by user.";
+            else if (dgpuSleeping)
+                NativeNvApiStatusText = "dGPU sleeping (D3cold — poll skipped to save battery).";
+            else if (nvapiSnap is { IsAvailable: true })
+                NativeNvApiStatusText = $"ACTIVE: Hotspot {nvapiSnap.HotspotTempC?.ToString("F1") ?? "--"}°C · MemJunc {nvapiSnap.MemoryJunctionTempC?.ToString("F1") ?? "--"}°C";
+            else if (nvapiSnap != null)
+                NativeNvApiStatusText = $"Unavailable ({nvapiSnap.Error ?? "no sensors"}).";
+            else
+                NativeNvApiStatusText = "Standby (zero driver, zero anti-cheat impact).";
+
+            EnablePawnIoCpuMsr = sensorSources.EnablePawnIoCpuMsr;
+            if (pawnSnap is { IsAvailable: true })
+            {
+                PawnIoLive = true;
+                PawnIoBadgeText = "LIVE";
+                PawnIoStatusText = $"ACTIVE: Pkg {pawnSnap.CpuPackageTempC?.ToString("F0") ?? "--"}°C · CoreMax {pawnSnap.CoreMaxTempC?.ToString("F0") ?? "--"}°C · {pawnSnap.CpuPackagePowerW?.ToString("F1") ?? "--"} W";
+            }
+            else if (pawnStatus != null)
+            {
+                PawnIoLive = pawnStatus.IsRunning;
+                PawnIoBadgeText = !pawnStatus.IsInstalled
+                    ? "NOT INSTALLED"
+                    : (pawnStatus.IsRunning ? "RUNNING" : "STOPPED (DEMAND)");
+                PawnIoStatusText = pawnStatus.StatusSummary;
+            }
         }
         finally
         {

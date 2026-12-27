@@ -71,7 +71,10 @@ public sealed record SwissPreviewPayload(
     Heimdall.Core.Hardware.BrightnessState? PreviewBrightnessState = null,
     Heimdall.Core.Hardware.DisplaySleepState? PreviewDisplaySleepState = null,
     Heimdall.Core.Hardware.GpuRoutingSnapshot? PreviewGpuRouting = null,
-    string? PreviewDisplayStatusText = null);
+    string? PreviewDisplayStatusText = null,
+    Heimdall.Core.Hardware.NvApiThermalSnapshot? PreviewNvApiSnap = null,
+    Heimdall.Core.Hardware.PawnIoDriverStatus? PreviewPawnIoStatus = null,
+    Heimdall.Core.Hardware.PawnIoCpuSnapshot? PreviewPawnIoSnap = null);
 
 /// <summary>
 /// Pure in-memory preview generator for Stage 6e visual QA.
@@ -172,12 +175,23 @@ public static class SwissBlueprintPreview
                 PreviewDisplayStatusText: "Auto (AC): 165 Hz · Balanced");
         }
 
-        if (key == "settings-default" || key == "settings-muted")
+        if (key == "settings-default" || key == "settings-muted" || key == "settings-sensors-native")
         {
             bool muted = key == "settings-muted";
+            bool nativePreview = key == "settings-sensors-native";
             var ec = MakeEc(52, 41, 2200, 2100, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
             var gpu = MakeGpu(40, 3.8, 115.0, 240, 405, 8, "GpuIdle");
-            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(53, 48, 16.5, 45.8, 47.0), null, GuardState.Ok, "OK");
+            var hwInfo = nativePreview
+                ? new HwinfoTelemetry
+                {
+                    IsAvailable = true,
+                    GpuHotspotTempC = 49.2,
+                    GpuMemoryJunctionTempC = 54.0,
+                    ThrottleSummary = "None",
+                    SourceSummary = "Native (NVAPI)"
+                }
+                : MakeHwinfo(53, 48, 16.5, 45.8, 47.0);
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, hwInfo, null, GuardState.Ok, "OK");
             var sSettings = settings with
             {
                 AlertAudio = new AlertAudioSettings
@@ -207,7 +221,13 @@ public static class SwissBlueprintPreview
                 PreviewAutoArmStatus: "Auto-arm OFF (manual arm required each launch).",
                 PreviewBootRecoveryStatus: "No stranded Heimdall power plan found.",
                 IsHardwareVerified: true,
-                PreviewHardwareCompat: compat);
+                PreviewHardwareCompat: compat,
+                PreviewNvApiSnap: nativePreview
+                    ? new Heimdall.Core.Hardware.NvApiThermalSnapshot(true, 42.8, 49.2, 54.0, "NVIDIA GeForce RTX 4070 Laptop GPU")
+                    : null,
+                PreviewPawnIoStatus: nativePreview
+                    ? new Heimdall.Core.Hardware.PawnIoDriverStatus(true, "2.2.0", true, false, true, "STOPPED (DEMAND_START — unloaded)")
+                    : null);
         }
 
         if (key == "power-stage7b-autostart-locked")

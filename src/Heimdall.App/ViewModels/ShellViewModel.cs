@@ -299,7 +299,10 @@ public sealed class ShellViewModel : ObservableObject
         Action? onRefreshDisplayState = null,
         Action<Func<AlertAudioSettings, AlertAudioSettings>>? onUpdateAlertAudio = null,
         Action<string>? onTestSound = null,
-        Action? onOpenStateFolder = null)
+        Action? onOpenStateFolder = null,
+        Action<bool>? onSetNativeNvApi = null,
+        Action<bool>? onSetPawnIoMsr = null,
+        Action? onOpenPawnIoSetup = null)
     {
         Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
         ThermalSafety = new ThermalSafetyViewModel(
@@ -324,7 +327,10 @@ public sealed class ShellViewModel : ObservableObject
             onResetBootLoopBreaker ?? (() => { }),
             onAcceptBiosRisk ?? (() => { }),
             onOpenStateFolder ?? (() => { }),
-            () => ActivePage = WorkstationPage.TelemetryLogs);
+            () => ActivePage = WorkstationPage.TelemetryLogs,
+            onSetNativeNvApi,
+            onSetPawnIoMsr,
+            onOpenPawnIoSetup);
         ExitTestSessionCommand = new RelayCommand(onDeactivateTestSession);
         SelectPageCommand = new RelayCommand(p =>
         {
@@ -525,7 +531,14 @@ public sealed class ShellViewModel : ObservableObject
 
         LinkEcText = snap.Ec.IsAvailable ? "OK" : "NOADMIN";
         LinkNvmlText = snap.Ec.GpuTempSleeping ? "SLEEP" : (snap.Gpu.IsAvailable ? "OK" : "OFF");
-        LinkHwinfoText = snap.Hwinfo.IsAvailable ? "SHM" : "OFF";
+        LinkHwinfoText = snap.Hwinfo.SourceSummary switch
+        {
+            string s when s.Contains("PawnIO", StringComparison.OrdinalIgnoreCase) && s.Contains("NVAPI", StringComparison.OrdinalIgnoreCase) => "NATV",
+            string s when s.Contains("HWiNFO", StringComparison.OrdinalIgnoreCase) => "SHM",
+            string s when s.Contains("NVAPI", StringComparison.OrdinalIgnoreCase) => "NVAPI",
+            string s when s.Contains("PawnIO", StringComparison.OrdinalIgnoreCase) => "MSR",
+            _ => snap.Hwinfo.IsAvailable ? "SHM" : "OFF"
+        };
         LinkPlanText = managingPlan ? "OWNED" : "EXT";
 
         WatchdogLive = watchdogRunning;
@@ -558,7 +571,9 @@ public sealed class ShellViewModel : ObservableObject
         else
         {
             MemJuncAdvisoryHot = false;
-            MemJuncAdvisoryText = "GPU MemJunc: -- (enable HWiNFO SHM)";
+            MemJuncAdvisoryText = settings.SensorSources.EnableNativeNvApi
+                ? "GPU MemJunc: -- (dGPU sleeping or unavailable)"
+                : "GPU MemJunc: -- (enable Native NVAPI or HWiNFO SHM)";
         }
 
         string cpuStr = snap.Ec.CpuTempC.HasValue ? $"{snap.Ec.CpuTempC}°C" : "--";

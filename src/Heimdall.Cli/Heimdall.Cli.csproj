@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Heimdall.Core\Heimdall.Core.csproj" />
+    <None Include="..\..\third_party\pawnio\IntelMSR.bin" Link="modules\IntelMSR.bin" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\third_party\pawnio\IntelMSR.bin')" />
   </ItemGroup>
 </Project>

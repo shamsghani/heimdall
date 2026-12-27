@@ -168,6 +168,19 @@ public static class AppSettingsStore
         return updated;
     }
 
+    public static SensorSourceSettings SaveSensorSourcesOnly(
+        Func<SensorSourceSettings, SensorSourceSettings> updater,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        SensorSourceSettings current = (existing.SensorSources ?? new SensorSourceSettings()).Sanitize();
+        SensorSourceSettings updated = updater(current).Sanitize();
+        SaveV2(existing with { SensorSources = updated }, target);
+        return updated;
+    }
+
     public static List<SetupPreset> SaveSetupsOnly(
         Func<List<SetupPreset>, List<SetupPreset>> updater,
         string? path = null)

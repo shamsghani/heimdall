@@ -433,6 +433,18 @@ public sealed record AlertAudioSettings
     };
 }
 
+/// <summary>
+/// Native extended sensor source toggles (Increment B).
+/// Native NVAPI is zero-driver and default ON; PawnIO CPU MSRs are strictly opt-in default OFF.
+/// </summary>
+public sealed record SensorSourceSettings
+{
+    public bool EnableNativeNvApi { get; init; } = true;
+    public bool EnablePawnIoCpuMsr { get; init; } = false;
+
+    public SensorSourceSettings Sanitize() => this;
+}
+
 public sealed record SetupPreset
 {
     public const int MaxNameLength = 24;
@@ -741,6 +753,7 @@ public sealed record AppSettingsV2
     public Stage7BootRecoverySettings Stage7 { get; init; } = new();
     public DisplayPowerSavingSettings DisplayPower { get; init; } = new();
     public AlertAudioSettings AlertAudio { get; init; } = new();
+    public SensorSourceSettings SensorSources { get; init; } = new();
     public List<SetupPreset> Setups { get; init; } = SetupPresetCatalog.CreateDefaults();
 
     /// <summary>
@@ -804,6 +817,7 @@ public sealed record AppSettingsV2
         Stage7BootRecoverySettings safeStage7 = (Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
         DisplayPowerSavingSettings safeDisplayPower = (DisplayPower ?? new DisplayPowerSavingSettings()).Sanitize();
         AlertAudioSettings safeAlertAudio = (AlertAudio ?? new AlertAudioSettings()).Sanitize();
+        SensorSourceSettings safeSensorSources = (SensorSources ?? new SensorSourceSettings()).Sanitize();
         List<SetupPreset> safeSetups = SetupPresetCatalog.SanitizeList(Setups);
 
         return this with
@@ -822,6 +836,7 @@ public sealed record AppSettingsV2
             Stage7 = safeStage7,
             DisplayPower = safeDisplayPower,
             AlertAudio = safeAlertAudio,
+            SensorSources = safeSensorSources,
             Setups = safeSetups
         };
     }

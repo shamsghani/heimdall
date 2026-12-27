@@ -170,6 +170,11 @@ internal static class Program
         Run("AppCoordinator_SwitchProfileWhileArmedInClamp_UpdatesEffectiveClampAndNormalRestoreCaps", AppCoordinator_SwitchProfileWhileArmedInClamp_UpdatesEffectiveClampAndNormalRestoreCaps);
         Run("WindowsPowerModeController_GuidPresetMapping_RoundTripsAndHandlesBalancedAlias", WindowsPowerModeController_GuidPresetMapping_RoundTripsAndHandlesBalancedAlias);
         Run("DisplayBrightnessController_ParseVideoIdleSeconds_ParsesHexAcAndDc", DisplayBrightnessController_ParseVideoIdleSeconds_ParsesHexAcAndDc);
+        Run("NvApiThermalReader_ExtractTemperatures_MapsRtx40xxRtx30xxAndBlackwell", NvApiThermalReader_ExtractTemperatures_MapsRtx40xxRtx30xxAndBlackwell);
+        Run("PawnIoIntelMsrReader_DecodesTjMaxTempThrottleFlagsAndRaplWraparound", PawnIoIntelMsrReader_DecodesTjMaxTempThrottleFlagsAndRaplWraparound);
+        Run("PawnIoServiceManager_ParseScQueryAndQc_DetectsRunningStoppedMissingAndDemandStart", PawnIoServiceManager_ParseScQueryAndQc_DetectsRunningStoppedMissingAndDemandStart);
+        Run("ExtendedTelemetryMerger_PrioritizesNativeOverHwinfoAndFallsBackCleanly", ExtendedTelemetryMerger_PrioritizesNativeOverHwinfoAndFallsBackCleanly);
+        Run("AppSettingsV2_SensorSources_SanitizeAndIsolatedSave", AppSettingsV2_SensorSources_SanitizeAndIsolatedSave);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -6603,5 +6608,137 @@ internal static class Program
         var (acEmpty, dcEmpty) = DisplayBrightnessController.ParseVideoIdleSeconds(string.Empty);
         AssertEqual(null, acEmpty, "Empty input AC null");
         AssertEqual(null, dcEmpty, "Empty input DC null");
+    }
+
+    private static void NvApiThermalReader_ExtractTemperatures_MapsRtx40xxRtx30xxAndBlackwell()
+    {
+        var temps = new int[32];
+        temps[0] = (int)(42.8 * 256); // core (RTX 40xx / 30xx)
+        temps[1] = (int)(49.2 * 256); // hotspot (RTX 40xx / 30xx) / core (Blackwell)
+        temps[2] = (int)(56.0 * 256); // memjunc (Blackwell)
+        temps[7] = (int)(54.0 * 256); // memjunc (RTX 40xx)
+        temps[9] = (int)(62.0 * 256); // memjunc (RTX 30xx)
+
+        var rtx40 = NvApiThermalReader.ExtractTemperatures(temps, "NVIDIA GeForce RTX 4070 Laptop GPU");
+        AssertEqual(42.8, rtx40.CoreC, "RTX 40xx core");
+        AssertEqual(49.2, rtx40.HotspotC, "RTX 40xx hotspot [1]");
+        AssertEqual(54.0, rtx40.MemJuncC, "RTX 40xx memjunc [7]");
+
+        var rtx30 = NvApiThermalReader.ExtractTemperatures(temps, "NVIDIA GeForce RTX 3080");
+        AssertEqual(42.8, rtx30.CoreC, "RTX 30xx core");
+        AssertEqual(49.2, rtx30.HotspotC, "RTX 30xx hotspot [1]");
+        AssertEqual(62.0, rtx30.MemJuncC, "RTX 30xx memjunc [9]");
+
+        var rtx50 = NvApiThermalReader.ExtractTemperatures(temps, "NVIDIA GeForce RTX 5090");
+        AssertEqual(49.2, rtx50.CoreC, "Blackwell core [1]");
+        AssertEqual(null, rtx50.HotspotC, "Blackwell hotspot null");
+        AssertEqual(56.0, rtx50.MemJuncC, "Blackwell memjunc [2]");
+    }
+
+    private static void PawnIoIntelMsrReader_DecodesTjMaxTempThrottleFlagsAndRaplWraparound()
+    {
+        // MSR 0x1A2: TjMax=100 in bits 23:16
+        AssertEqual(100, PawnIoIntelMsrReader.DecodeTjMaxC(100UL << 16));
+        AssertEqual(100, PawnIoIntelMsrReader.DecodeTjMaxC(0UL), "Invalid TjMax falls back to 100");
+
+        // MSR 0x1B1: bit 31 valid, delta=28 -> 72C; thermal(bit 0)=1, prochot(bit 2)=1, pwrLim(bit 10)=1
+        ulong thermStatus = 0x80000000UL | (28UL << 16) | 1UL | (1UL << 2) | (1UL << 10);
+        AssertEqual(72.0, PawnIoIntelMsrReader.DecodeDigitalTempC(thermStatus, 100));
+        var flags = PawnIoIntelMsrReader.DecodeThrottleFlags(thermStatus);
+        AssertTrue(flags.ThermalThrottling && flags.Prochot && flags.PowerLimitExceeded, "All 3 throttle flags decoded");
+        AssertEqual(null, PawnIoIntelMsrReader.DecodeDigitalTempC(28UL << 16, 100), "Invalid reading bit 31=0 returns null");
+
+        // MSR 0x606: ESU=14 -> 1/16384 J
+        double unit = PawnIoIntelMsrReader.DecodeRaplEnergyUnitJoules(14UL << 8);
+        AssertTrue(Math.Abs(unit - (1.0 / 16384.0)) < 1e-9, "RAPL unit 2^-14");
+
+        // Wrap-around test: prev=0xFFFFF000, cur=0x00003000 -> diff=0x4000=16384 -> 16384/16384 = 1.0 J / 1.0 s = 1.0 W? Wait diff*unit = 1.0 J -> 1W
+        // Scale up to 40W over 1s: diff = 40 * 16384 = 655360 = 0xA0000
+        uint prev = 0xFFFF0000u;
+        uint cur = unchecked(prev + 655360u);
+        double? watts = PawnIoIntelMsrReader.ComputeRaplPowerWatts(prev, cur, 1.0, unit);
+        AssertEqual(40.0, watts, "RAPL 32-bit wrap-around calculates exact 40 W");
+    }
+
+    private static void PawnIoServiceManager_ParseScQueryAndQc_DetectsRunningStoppedMissingAndDemandStart()
+    {
+        PawnIoDriverStatus missing = PawnIoServiceManager.ParseScQueryAndQc(
+            "[SC] EnumQueryServicesStatus:OpenService FAILED 1060: The specified service does not exist.",
+            string.Empty, null);
+        AssertTrue(!missing.IsInstalled && !missing.ServiceExists && !missing.IsRunning, "Missing service detected");
+
+        PawnIoDriverStatus stoppedDemand = PawnIoServiceManager.ParseScQueryAndQc(
+            "SERVICE_NAME: PawnIO\nSTATE : 1 STOPPED",
+            "START_TYPE : 3 DEMAND_START",
+            "2.2.0");
+        AssertTrue(stoppedDemand.IsInstalled && stoppedDemand.ServiceExists && !stoppedDemand.IsRunning && stoppedDemand.IsDemandStart,
+            "Stopped demand-start detected");
+
+        PawnIoDriverStatus runningDemand = PawnIoServiceManager.ParseScQueryAndQc(
+            "SERVICE_NAME: PawnIO\nSTATE : 4 RUNNING",
+            "START_TYPE : 3 DEMAND_START",
+            "2.2.0");
+        AssertTrue(runningDemand.IsRunning && runningDemand.IsDemandStart, "Running demand-start detected");
+    }
+
+    private static void ExtendedTelemetryMerger_PrioritizesNativeOverHwinfoAndFallsBackCleanly()
+    {
+        var nvapi = new NvApiThermalSnapshot(true, 43.0, 50.5, 58.0, "RTX 4070");
+        var pawn = new PawnIoCpuSnapshot(true, 62.0, 68.0, 34.5, false, false, true, false, 100);
+        var hwinfo = new HwinfoTelemetry
+        {
+            IsAvailable = true,
+            CpuPackageTempC = 52.0, // stale HWiNFO value must lose to PawnIO
+            CoreMaxTempC = 50.0,
+            CpuPackagePowerW = 10.0,
+            GpuHotspotTempC = 45.0, // stale HWiNFO value must lose to NVAPI
+            GpuMemoryJunctionTempC = 46.0,
+            BatteryChargeRateW = 12.3,
+            AuxTempsSummary = "Board: PCH Temperature=60.0"
+        };
+
+        HwinfoTelemetry both = ExtendedTelemetryMerger.Merge(nvapi, pawn, hwinfo);
+        AssertTrue(both.IsAvailable, "Merged available");
+        AssertEqual(62.0, both.CpuPackageTempC, "PawnIO wins CPU Package");
+        AssertEqual(50.5, both.GpuHotspotTempC, "NVAPI wins GPU Hotspot");
+        AssertEqual(58.0, both.GpuMemoryJunctionTempC, "NVAPI wins GPU MemJunc");
+        AssertEqual(12.3, both.BatteryChargeRateW, "HWiNFO aux/charge rate retained");
+        AssertEqual("PROCHOT", both.ThrottleSummary, "Merged throttle summary");
+        AssertEqual("Native (NVAPI + PawnIO)", both.SourceSummary);
+
+        HwinfoTelemetry nvOnly = ExtendedTelemetryMerger.Merge(nvapi, null, new HwinfoTelemetry { IsAvailable = false, Error = "DEAD" });
+        AssertTrue(nvOnly.IsAvailable, "NVAPI alone is available");
+        AssertEqual("Native (NVAPI)", nvOnly.SourceSummary);
+        AssertEqual(50.5, nvOnly.GpuHotspotTempC);
+
+        HwinfoTelemetry fallback = ExtendedTelemetryMerger.Merge(null, null, hwinfo);
+        AssertTrue(fallback.IsAvailable, "HWiNFO fallback works");
+        AssertEqual("HWiNFO SHM", fallback.SourceSummary);
+        AssertEqual(52.0, fallback.CpuPackageTempC);
+    }
+
+    private static void AppSettingsV2_SensorSources_SanitizeAndIsolatedSave()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-sensors-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string path = Path.Combine(tmp, "heimdall-settings.json");
+            AppSettingsV2 def = AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Cool };
+            AssertTrue(def.SensorSources.EnableNativeNvApi, "Native NVAPI defaults ON");
+            AssertTrue(!def.SensorSources.EnablePawnIoCpuMsr, "PawnIO CPU MSRs default OFF");
+            AppSettingsStore.SaveV2(def, path);
+
+            SensorSourceSettings updated = AppSettingsStore.SaveSensorSourcesOnly(s => s with { EnablePawnIoCpuMsr = true }, path);
+            AssertTrue(updated.EnablePawnIoCpuMsr && updated.EnableNativeNvApi, "Isolated sensor save works");
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(path);
+            AssertEqual(PowerProfileId.Cool, reloaded.SelectedPowerProfile, "Profile preserved");
+            AssertTrue(reloaded.SensorSources.EnablePawnIoCpuMsr, "PawnIO toggle persisted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
     }
 }

@@ -122,6 +122,15 @@ if (Test-Path -LiteralPath $runtimesSrc) {
     Copy-Item -LiteralPath $runtimesSrc -Destination $runtimesDst -Recurse -Force
 }
 
+$modulesSrc = Join-Path $SourceDir "modules"
+if (Test-Path -LiteralPath $modulesSrc) {
+    $modulesDst = Join-Path $installDir "modules"
+    if (Test-Path -LiteralPath $modulesDst) {
+        Remove-Item -LiteralPath $modulesDst -Recurse -Force
+    }
+    Copy-Item -LiteralPath $modulesSrc -Destination $modulesDst -Recurse -Force
+}
+
 # Copy heimdallctl CLI alongside the app if available in SourceDir or dev CLI output
 $cliFiles = @("heimdallctl.exe", "heimdallctl.dll", "heimdallctl.runtimeconfig.json", "heimdallctl.deps.json")
 $devCliDir = Join-Path $repoRoot "src\Heimdall.Cli\bin\Release\net8.0-windows"

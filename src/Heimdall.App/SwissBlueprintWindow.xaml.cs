@@ -192,7 +192,10 @@ public partial class SwissBlueprintWindow : Window
             onRefreshDisplayState: () => _ = _runtime.RefreshDisplayAndPowerStatesAsync(runGpuScan: true),
             onUpdateAlertAudio: upd => _runtime.UpdateAlertAudioSettings(upd),
             onTestSound: kind => _runtime.TestAlertSound(kind),
-            onOpenStateFolder: () => _runtime.OpenStateFolder());
+            onOpenStateFolder: () => _runtime.OpenStateFolder(),
+            onSetNativeNvApi: en => _runtime.SetNativeNvApiEnabled(en),
+            onSetPawnIoMsr: en => _ = _runtime.SetPawnIoCpuMsrEnabledAsync(en),
+            onOpenPawnIoSetup: () => _runtime.OpenPawnIoInstallPage());
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>
@@ -371,6 +374,12 @@ public partial class SwissBlueprintWindow : Window
                 preview.PreviewBootLoopTripped,
                 preview.PreviewAutoArmStatus ?? "Auto-arm OFF (manual arm required each launch).",
                 preview.PreviewBootRecoveryStatus ?? "No stranded Heimdall power plan found.");
+            _vm.Settings.UpdateNativeSensorState(
+                preview.Settings.SensorSources,
+                preview.PreviewNvApiSnap,
+                preview.PreviewPawnIoStatus,
+                preview.PreviewPawnIoSnap,
+                preview.Latest.Ec.GpuTempSleeping);
             _vm.ThermalSafety.UpdateAutoArmNote(preview.PreviewAutoArmStatus);
             OverviewPageView.UpdateChart(preview.History, preview.Guard.CpuCutoffC, preview.Guard.GpuCutoffC);
         };
@@ -435,6 +444,12 @@ public partial class SwissBlueprintWindow : Window
             _runtime.BootLoopBreakerTripped,
             _runtime.AutoArmStatusText,
             _runtime.BootRecoveryStatusText);
+        _vm.Settings.UpdateNativeSensorState(
+            _runtime.Coordinator.Settings.SensorSources,
+            _runtime.LastNvApiSnapshot,
+            _runtime.LastPawnIoDriverStatus,
+            _runtime.LastPawnIoSnapshot,
+            snap.Ec.GpuTempSleeping);
         _vm.ThermalSafety.UpdateAutoArmNote(_runtime.AutoArmStatusText);
 
         bool flashAllowed = snap.GuardState == GuardState.Cutoff &&
@@ -455,6 +470,12 @@ public partial class SwissBlueprintWindow : Window
             _runtime.LastGpuRouting,
             _runtime.LastDisplayActionStatus,
             _runtime.IsScanningGpuRouting);
+        _vm.Settings.UpdateNativeSensorState(
+            _runtime.Coordinator.Settings.SensorSources,
+            _runtime.LastNvApiSnapshot,
+            _runtime.LastPawnIoDriverStatus,
+            _runtime.LastPawnIoSnapshot,
+            _runtime.LatestSnapshot?.Ec.GpuTempSleeping ?? false);
     }
 
     private void ShowToast(string msg)

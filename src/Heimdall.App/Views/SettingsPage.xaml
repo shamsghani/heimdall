@@ -211,9 +211,30 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,6" Margin="0,0,0,6">
+                        <StackPanel>
+                            <CheckBox Content="Enable Native NVAPI (GPU Hotspot &amp; MemJunc · zero driver)" IsChecked="{Binding EnableNativeNvApi, Mode=TwoWay}"
+                                      FontFamily="Cascadia Mono, Consolas" FontSize="9" FontWeight="Bold" Margin="0,0,0,2" />
+                            <TextBlock Text="{Binding NativeNvApiStatusText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8.5" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,6">
-                        <TextBlock Text="PLANNED (INCREMENT B): Native NVAPI GPU Hotspot/MemJunc (zero driver) + opt-in demand-start PawnIO Intel CPU MSRs."
-                                   Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8.5" TextWrapping="Wrap" />
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,3">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Border Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="5,1" Margin="0,0,5,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PawnIoBadgeText}" Style="{StaticResource BpMonoText}" FontSize="8" FontWeight="Bold" />
+                                    </Border>
+                                    <Button Content="PawnIO Setup" Style="{StaticResource BpSecondaryButton}" Command="{Binding OpenPawnIoSetupCommand}" Padding="6,2" FontSize="8.5" />
+                                </StackPanel>
+                                <CheckBox Content="PawnIO Intel CPU MSRs (opt-in)" IsChecked="{Binding EnablePawnIoCpuMsr, Mode=TwoWay}"
+                                          FontFamily="Cascadia Mono, Consolas" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding PawnIoStatusText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="8.5" TextWrapping="Wrap" Margin="0,0,0,2" />
+                            <TextBlock Text="Demand-start only: OFF at boot = PawnIO.sys never loads. FACEIT AC blocks PawnIO.sys and may require a reboot if loaded earlier this boot; Vanguard currently allows signed PawnIO."
+                                       Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8" TextWrapping="Wrap" />
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </Border>
