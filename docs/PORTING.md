@@ -11,7 +11,7 @@ If you are working with a local coding agent (Claude Code, Antigravity, Codex, C
 **Read-only support is the safe, recommended endpoint for any new laptop model.** Out of the box, `HardwareCompatibilityGate` (`src/Heimdall.Core/Services/HardwareCompatibilityGate.cs`) matches DMI/SMBIOS (`Manufacturer`, `Model`, `SystemSKUNumber`) against `VerifiedModels`. Any unverified laptop runs **strictly read-only**—all EC, GPU, and power-plan writes are refused in both the GUI and `heimdallctl`.
 
 Even without unlocking writes, you still get:
-- 1 Hz telemetry logging (`WriteThrough` CSV + HWiNFO64 shared memory)
+- 1 Hz telemetry logging (`WriteThrough` CSV + Native NVAPI Hotspot/MemJunc on NVIDIA GPUs + optional `DEMAND_START` PawnIO Intel MSRs + HWiNFO64 shared memory fallback)
 - Offline replay (`heimdallctl --analyze-session <csv> --replay-governor`)
 - Full-CSV `guard_state == Cutoff` scanning
 - Event 41 & crash forensics (excluding Fast Startup false alarms)
@@ -121,16 +121,21 @@ Update only the layers that differ for your laptop. Keep `AppCoordinator`, `Hard
 
 | File | Current AORUS 16X ASG Assumption | What to Change for Your Laptop |
 |---|---|---|
-| `src/Heimdall.Core/Services/HardwareCompatibilityGate.cs` | `VerifiedModels` contains only `GIGABYTE AORUS 16X ASG` (SKU `X6LASG`, BIOS `FF2`) | Keep **unchanged (read-only)** until P3+ kill-tests pass; only then add your exact `Manufacturer` / `Model` / `Sku` / `VerifiedBios` |
+| `src/Heimdall.Core/Services/HardwareCompatibilityGate.cs` | `VerifiedModels` contains only `GIGABYTE AORUS 16X ASG` (SKU `X6LASG`, BIOS `FF2`); BIOS mismatch hard-locks writes until per-version `Accept BIOS Risk` | Keep **unchanged (read-only)** until P3+ kill-tests pass; only then add your exact `Manufacturer` / `Model` / `Sku` / `VerifiedBios` |
 | `src/Heimdall.Core/Hardware/GigabyteWmiReader.cs` | `root\wmi` class `GB_WMIACPI_Get`; `ByteSwap16` RPM; `0..229` duty scale; `GetFanIndexValue` (`Temperture` typo, indices `0..14`); `GetChargePolicy`/`GetChargeStop`; `GetDynamicBoostStatus`/`GetAIBoostStatus`/`GetPEGorSG` | Adapt class/method names (or create an `IEcTelemetryReader` adapter for your vendor), fix RPM endianness and duty-to-percent scale, map `GpuTempSleeping` correctly |
 | `src/Heimdall.Core/Hardware/GigabyteWmiWriter.cs` | `root\wmi` class `GB_WMIACPI_Set`; `SetFixedFanSpeed` **before** `SetFixedFanStatus(1)`; duty range `57..229`; inverted `SetDynamicBoostStatus` restore; `SetChargePolicy` (`4`/`0`) before `SetChargeStop` (`50..95`) | Implement only levers verified in P1/P3; preserve getter-as-source-of-truth restore loop and polarity check; return unsupported cleanly for missing features |
 | `src/Heimdall.Core/Hardware/WindowsPowerController.cs` | `PROCFREQMAX` = E-cores, `PROCFREQMAX1` = P-cores (`i7-14650HX`); `DefaultBasePlanName = "Gaming (3.6GHz Cap)"`; `MinGovernorClampEcoreMHz = 1200`, `MinGovernorClampPcoreMHz = 1600` | Verify core mapping in P4 (on non-hybrid Intel/AMD CPUs both or only `PROCFREQMAX` may apply); set your preferred base Windows power scheme name and safe clamp floors |
 | `src/Heimdall.Core/Hardware/PerCoreClockProbe.cs` | Hardcoded thread affinity masks (`0xFFFF` = P-cores `0–15`, `0xFF0000` = E-cores `16–23`) | Compute P-core / E-core masks from your CPU topology (e.g., `GetLogicalProcessorInformationEx`) or use a single mask on homogeneous CPUs |
 | `src/Heimdall.Core/Hardware/GpuClockController.cs` | `nvidia-smi --lock-gpu-clocks` range `210..3105 MHz`; `MinGovernorClampMaxMHz = 900`, `MaxGovernorClampMaxMHz = 2400` | Read your GPU's real supported clock range from P0 (`SupportedGfxMinMHz..SupportedGfxMaxMHz`) and adjust safe clamp floors |
 | `src/Heimdall.Core/Hardware/NvmlReader.cs` | NVIDIA `nvml.dll` via P/Invoke | Works as-is for NVIDIA GPUs; disable/stub cleanly if AMD/Intel-only |
+| `src/Heimdall.Core/Hardware/NvApiThermalReader.cs` | Native NVIDIA GPU Hotspot & Memory Junction via `nvapi64.dll` (`0x65FE3AAD` / `0x200A8`), skips sleeping `D3cold` dGPU | Default ON for NVIDIA GPUs (zero driver/anti-cheat impact); disable (`UseNativeNvApi = false`) on AMD/Intel-only GPUs |
+| `src/Heimdall.Core/Hardware/PawnIoIntelMsrReader.cs` & `PawnIoServiceManager.cs` | Opt-in `DEMAND_START` Intel CPU MSRs (PkgTemp, CoreMax, RAPL PkgPower, PROCHOT) via external LGPL-2.1 `modules\IntelMSR.bin` | Intel-only and **OFF by default**; leave disabled on AMD CPUs or FACEIT AC systems (FACEIT AC blocks `PawnIO.sys` if loaded during the same boot) |
+| `src/Heimdall.Core/Services/ExtendedTelemetryMerger.cs` | Merges Native (`NVAPI` + `PawnIO`) first, falling back to HWiNFO64 SHM | Works as-is once native readers match target GPU/CPU |
+| `src/Heimdall.Core/Services/CustomFanCurveEvaluator.cs` & `src/Heimdall.App/Views/ProfilesPage.xaml.cs` | Software custom fan curves over verified `SetFixedFanSpeed` + watchdog (`57..229` duty scale; `Balanced Ramp` / `Aggressive Ramp` presets) | Adapt duty scale/bounds if your laptop uses `0..100` or `0..255`; never write unverified `SetFanIndexValue` EC flash curves |
+| `src/Heimdall.Core/Hardware/DisplayRefreshController.cs`, `WindowsPowerModeController.cs`, `DisplayBrightnessController.cs`, `GpuRoutingInspector.cs` | Standard Windows OS APIs on `05 // Power & Display`; read-only GPU routing (`SetPEG2orSG2` locked) | Generally portable as-is; keep OEM BIOS MUX writes read-only unless explicitly verified |
 | `src/Heimdall.Core/Hardware/HwinfoSharedMemoryReader.cs` | Sensor label matching for Intel `i7-14650HX` + RTX 4070 Laptop (`GPU Memory Junction`, `GPU Hotspot`, `CPU Package`, `Core Max`) | Run `heimdallctl --list-hwinfo-temps` and adjust label regexes if your CPU/GPU exposes different names |
 | `src/Heimdall.Core/Services/CompanionProcessDetector.cs` | Detects `GCC`, `AutoPowerPlan`, `MSIAfterburner` | Add your OEM control app / power-plan helper process names so conflict warnings stay accurate |
-| `src/Heimdall.Core/Models/ProfileModels.cs` | Profile GPU clocks (`unlocked / 2100 / 1800 / 1500 MHz`), CPU caps, `FanReleaseLadder` rungs (`183 / 160`), `ThermalGuardSettings` (`88/92 · 82/85 · 98°C` unarmed, `97/89/100°C*` armed) | Recalibrate from P5/P6 data; keep unmeasured caps tagged `AcCpuCapsProvisional = true` / `BatteryCapsProvisional = true` |
+| `src/Heimdall.Core/Models/ProfileModels.cs` | Profile GPU clocks (`unlocked / 2100 / 1800 / 1500 MHz`), CPU caps, `FanReleaseLadder` rungs (`183 / 160`), `ThermalGuardSettings` (`88/92 · 82/85 · 98°C` unarmed, `97/89/100°C*` armed), `SetupPresetCatalog` (`Daily` `Cool × Normal`, `Silent` `60 Hz`, `Gaming`/`Gaming Max` `165 Hz`), `AlertAudioSettings` (`06 // Settings`, portable as-is) | Recalibrate profiles/floors from P5/P6 data; update `SetupPresetCatalog` panel Hz targets (or `null`); keep unmeasured caps tagged `AcCpuCapsProvisional = true` / `BatteryCapsProvisional = true` |
 | `src/Heimdall.Core/Services/ProfileSafetyFloor.cs` | `6×4` Fan×Power matrix derived from AORUS 16X ASG thermals (includes `Custom` software curve column) | Re-derive minimum fan duties from your P5/P6 thermal measurements; keep `Quiet` blocked on high-wattage profiles |
 | `src/Heimdall.Core/Services/HardwareFailsafeRestorer.cs` | Safe EC restore sequence (`ReleaseFixedFans` → other EC flags → `StepFan(1)` last → normal caps → original plan → GPU reset) | Match your laptop's verified safe restore sequence (especially any latch ordering pitfall!) |
 | `src/Heimdall.Core/Services/TelemetrySanity.cs` | Stall tach filter `>=6800 RPM @ duty=0`; GPU power outlier filter | Tune RPM ceiling and GPU max adapter wattage ceiling for your laptop |
@@ -140,7 +145,10 @@ Update only the layers that differ for your laptop. Keep `AppCoordinator`, `Hard
 
 - **No usable EC WMI interface (or locked BIOS):** Leave `GigabyteWmiReader`/`Writer` reporting unavailable (`IsAvailable = false`). You still get **Windows power plan CPU caps**, **NVIDIA GPU clock locks**, **HWiNFO64 telemetry**, **CSV logging & replay**, **full-CSV cutoff scans**, **Event 41 forensics**, and **tiered `ThermalGuard` alerts**.
 - **Non-hybrid CPU (AMD Ryzen / older Intel):** Map both profiles or single cap to `PROCFREQMAX` and update `PerCoreClockProbe` to use all logical cores as one group.
-- **AMD / Intel-only GPU (no `nvidia-smi`):** Disable GPU clock locking & NVML polling (`PollNvml = false`); govern on CPU temps (and HWiNFO GPU temp if available).
+- **AMD / Intel-only GPU (no `nvidia-smi`):** Disable GPU clock locking, NVML polling (`PollNvml = false`), and Native NVAPI (`UseNativeNvApi = false`); govern on CPU temps (and HWiNFO GPU temp if available).
+- **Non-Intel CPU (AMD Ryzen):** Keep PawnIO Intel MSRs disabled (`UsePawnIoCpuMsrs = false`); rely on HWiNFO64 SHM for CPU package power / Core Max.
+- **No Fixed fan write support:** Keep `Fixed` and `Custom` software fan curves disabled/blocked and fall back to `Normal`.
+- **Different panel refresh rates:** `DisplayRefreshController` auto-enumerates native modes; adjust `SetupPresetCatalog` default Hz targets (`60` / `165`) to match your panel or set them to `null`.
 - **No battery charge-stop WMI method:** Return unsupported from `SetBatteryChargeLimit(...)` and disable `05.1` write buttons.
 - **No `AutoPowerPlan.exe`:** Leave `CompanionProcessDetector` harmlessly returning `false`.
 
@@ -221,7 +229,7 @@ If an autostart, auto-arm, or reboot recovery test is interrupted at any stage, 
    ```powershell
    schtasks.exe /Delete /TN "\Heimdall\HeimdallElevatedAutostart" /F
    ```
-3. **Reset Auto-Arm & the boot-loop breaker** in `C:\ProgramData\Heimdall\State\heimdall-settings.json` (set `Stage7.AutostartEnabled = false`, `AutoArmGovernorOnLaunch = false`, `ConsecutiveUncleanAutoArmBoots = 0`, `BootLoopBreakerTripped = false` — or click **Disable** / **Reset Breaker** on page `05.4`).
+3. **Reset Auto-Arm & the boot-loop breaker** in `C:\ProgramData\Heimdall\State\heimdall-settings.json` (set `Stage7.AutostartEnabled = false`, `AutoArmGovernorOnLaunch = false`, `ConsecutiveUncleanAutoArmBoots = 0`, `BootLoopBreakerTripped = false` — or click **Disable** / **Reset Breaker** on **`06 // Settings` (`06.2 // Startup, Autostart & Tray`)**).
 4. **Confirm active Windows power plan is not stranded on `Heimdall`:**
    ```powershell
    powercfg /getactivescheme

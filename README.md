@@ -60,8 +60,11 @@ Full empirically verified WMI surface, GCC mode table, and early stage notes liv
 
 </details>
 
-### 05 // Power & Battery — Charge limit, managed plan, `%ProgramFiles%` autostart & boot-loop breaker
-![Power & Battery](docs/screenshots/05-power-battery.png)
+### 05 // Power & Display — Charge limit, refresh rate, power mode, brightness & read-only GPU routing
+![Power & Display](docs/screenshots/05-power-display.png)
+
+### 06 // Settings — Per-alert sounds, Zero-UAC autostart, DMI/BIOS gate & native sensors
+![Settings](docs/screenshots/06-settings.png)
 
 ---
 
@@ -106,7 +109,13 @@ Temperature   FanRelease   ProfileSafety
 
 ### Core Safety Mechanisms
 
-- **Fail-closed DMI hardware gate (`HardwareCompatibilityGate`):** Reads `Win32_ComputerSystem` (`Manufacturer`, `Model`, `SystemSKUNumber`) and `Win32_BIOS` (`SMBIOSBIOSVersion`). Only verified allowlisted models (currently `GIGABYTE AORUS 16X ASG`, SKU `X6LASG`) may execute EC/GPU/power writes; unverified models stay strictly read-only with an amber `UNVERIFIED (RO)` badge and clear refusal reason (in both UI and `heimdallctl`).
+- **Fail-closed DMI/BIOS hardware gate (`HardwareCompatibilityGate`):** Reads `Win32_ComputerSystem` (`Manufacturer`, `Model`, `SystemSKUNumber`) and `Win32_BIOS` (`SMBIOSBIOSVersion`). Only verified allowlisted models (currently `GIGABYTE AORUS 16X ASG`, SKU `X6LASG`, BIOS `FF2`) may execute EC/GPU/power writes; unverified models stay strictly read-only with an amber `UNVERIFIED (RO)` badge and clear refusal reason (in both UI and `heimdallctl`). A **BIOS mismatch** on a verified model also hard-locks writes until you explicitly accept the risk per BIOS version (`Accept BIOS Risk` on `06 // Settings`).
+- **Native Extended Sensors (`ExtendedTelemetryMerger`):**
+  - **Native NVAPI (default ON, zero driver, zero anti-cheat impact):** Reads GPU Core, Hotspot, and Memory Junction directly via `nvapi64.dll`, skipping sleeping `D3cold` dGPUs.
+  - **Opt-in PawnIO Intel CPU MSRs (default OFF, `DEMAND_START`):** Reads Intel CPU Package Temp, Core Max, Package Power (RAPL), and `PROCHOT`/thermal/power-limit flags via the external LGPL-2.1 `modules\IntelMSR.bin` module (`THIRD_PARTY_NOTICES.md`). **Anti-cheat note:** When OFF at boot (`DEMAND_START`), `PawnIO.sys` never loads; **FACEIT Anti-Cheat** blocks `PawnIO.sys` and may require a reboot if loaded earlier in the same boot session.
+  - **Priority fallback:** `Native (NVAPI + PawnIO)` → `HWiNFO64 SHM`.
+- **Interactive Fan-Curve Graph & Software Custom Fan Profiles:** Displays all 6 fan modes (`Normal`, `Auto`, `Step`, `Quiet`, `Fixed`, `Custom`) with live emerald operating point, reference EC curve, and floor overlays. Custom profiles run strictly as deterministic software curves over verified `SetFixedFanSpeed` + `SetFixedFanStatus(1)` under `heimdall-failsafe.exe` (never unverified `SetFanIndexValue` EC flash writes), with monotonic clamping, hysteresis, power-profile load floors, and dynamic thermal floor enforcement.
+- **Quick Setups & Per-Alert Controls:** One-click left-rail presets (`Daily` = `Cool × Normal`, `Silent`, `Gaming`, `Gaming Max`, plus custom user setups) bundle power/fan/custom-curve/refresh-rate/Windows-power-mode/governor/logging choices, and `06 // Settings` provides independent sound/flash/tray toggles per alert tier (amber `MUTE` badge).
 - **Out-of-process watchdog (`heimdall-failsafe.exe`):**
   - Persists write-ahead ownership state (`watchdog-state-*.json` + `.bak`) using `FileOptions.WriteThrough` and OS disk flush (`Flush(true)`).
   - **Poll-completion stall gating:** The heartbeat timer only pulses while the real poll loop has completed within the last `15 s`. A hung UI/poll thread stops heartbeats and triggers failsafe restore automatically.
@@ -165,6 +174,10 @@ Temperature   FanRelease   ProfileSafety
 | 2-tier clamp & staged fan release ladder | **Validated on real sensors** | Real-sensor runs (`Run A` 15-min soak, `Run B` lowered-threshold clamp triggers) |
 | Sensor fault paths (missing read, freeze, HWiNFO divergence, fan-duty cross-check) | **Unit-tested & Sim-only** | Not yet validated against a real failing hardware sensor |
 | `%ProgramFiles%` install, ACLs, `--start-minimized`, single-instance, zero-UAC Task Scheduler | **Validated live** | Stage 7b idle verification (`L1`–`L4` all PASS) |
+| Native NVAPI GPU Hotspot / MemJunc (zero HWiNFO64) | **Validated live** | Verified on RTX 4070 (`heimdallctl --once`) |
+| Quick Setups, `05 // Power & Display`, `06 // Settings` | **Validated live** | Verified on AORUS 16X ASG (`v0.8.0`) |
+| Interactive fan-curve graph & software custom fan profiles | **Validated live** | Software curve over `SetFixedFanSpeed` + watchdog (`v0.9.0`, `166` tests) |
+| Opt-in PawnIO Intel CPU MSRs (`DEMAND_START`) | **Unit-tested & opt-in** | Default OFF; requires `scripts\install-pawnio.ps1` |
 | Cool / Efficiency / Battery CPU caps | **Provisional** | Pending a dedicated CPU-bound sweep |
 
 ---
@@ -190,11 +203,12 @@ Render any page state without constructing `AppCoordinator`, `WatchdogSupervisor
 ```
 
 Available presets:
-- Overview: `overview-normal`, `overview-warning`, `overview-clamp-mod`, `overview-clamp-hard`, `overview-sensor-fault`, `overview-cutoff`, `overview-dgpu-sleep`, `overview-full-120`
+- Overview: `overview-normal`, `overview-warning`, `overview-clamp-mod`, `overview-clamp-hard`, `overview-sensor-fault`, `overview-cutoff`, `overview-dgpu-sleep`, `overview-full-120`, `overview-unverified-hw`, `overview-bios-mismatch`
 - Profiles: `profiles-normal`, `profiles-floor-lift-mismatch`, `profiles-curve-normal`, `profiles-curve-custom`
 - Thermal Safety: `safety-log-only`, `safety-armed-clamp-test-mode`, `safety-fault-validation-err`
 - Telemetry & Logs: `logs-idle-clean`, `logs-recording-cutoff-found`, `logs-nonadmin-forensics-hotkey-fail`
-- Power & Battery: `power-normal-80`, `power-managed-ac-drain`, `power-nonadmin-mismatch`, `power-stage7b-autostart-locked`, `power-stage7b-autostart-ready`
+- Power & Display: `power-display`, `power-normal-80`, `power-managed-ac-drain`, `power-nonadmin-mismatch`, `power-stage7b-autostart-locked`, `power-stage7b-autostart-ready`
+- Settings: `settings-default`, `settings-muted`, `settings-sensors-native`
 
 ---
 
@@ -230,9 +244,10 @@ Built at `src\Heimdall.Cli\bin\Release\net8.0-windows\heimdallctl.exe`:
 
 ### Prerequisites
 - Windows 10/11 x64
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- Optional (recommended): [HWiNFO64](https://www.hwinfo.com/) with **Shared Memory Support** enabled (for CPU package power, GPU hotspot, and GPU memory junction)
-- Optional (for GPU control): NVIDIA driver with `nvidia-smi`
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (to build from source) or **.NET 8 Desktop Runtime (x64)** (to run releases)
+- Optional (for native Intel CPU MSRs without HWiNFO64): run `.\scripts\install-pawnio.ps1` as Administrator (sets `DEMAND_START`; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))
+- Optional (fallback / auxiliary sensors): [HWiNFO64](https://www.hwinfo.com/) with **Shared Memory Support** enabled
+- Optional (for GPU control & Native NVAPI): NVIDIA driver with `nvidia-smi` / `nvapi64.dll`
 
 ### Build & Run Unit Tests
 ```powershell
@@ -262,15 +277,19 @@ From an **elevated Administrator PowerShell**:
 
 ```text
 ├── LICENSE                        # MIT License
+├── THIRD_PARTY_NOTICES.md         # LGPL-2.1 notice for optional external IntelMSR.bin
 ├── docs/
 │   ├── wmi-map.md                 # Empirically verified AORUS 16X ASG (BIOS FF2) WMI map
-│   ├── PORTING.md                 # Staged P0→P7 guide & touchpoints for other laptops
+│   ├── PORTING.md                 # Quick-start clone, staged P0→P7 guide & touchpoints
 │   ├── AGENT_PORTING_PROMPT.md    # Drop-in playbook & prompts for local coding agents
-│   └── screenshots/               # Stage 7 Swiss Blueprint UI screenshots (1280×800)
+│   └── screenshots/               # Swiss Blueprint UI screenshots (01..06, 1280×800)
 ├── scripts/
 │   ├── probe-laptop.ps1           # 100% read-only discovery tool for any Windows laptop
-│   ├── install-heimdall.ps1   # Hardened %ProgramFiles% + %ProgramData% installer
-│   └── uninstall-heimdall.ps1 # Clean Task Scheduler + binary remover
+│   ├── install-heimdall.ps1       # Hardened %ProgramFiles% + %ProgramData% installer
+│   ├── install-pawnio.ps1         # Optional DEMAND_START PawnIO driver installer (Intel MSRs)
+│   └── uninstall-heimdall.ps1     # Clean Task Scheduler + binary remover
+├── third_party/
+│   └── pawnio/IntelMSR.bin        # Separate LGPL-2.1 module copied to modules\IntelMSR.bin
 ├── src/
 │   ├── Heimdall.Core/         # Hardware adapters, models, policy, reconciler, watchdog protocol
 │   ├── Heimdall.App/          # WPF Swiss Blueprint shell, ViewModels, tray, single-instance

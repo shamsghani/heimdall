@@ -17,7 +17,7 @@
 
 ## 2. WMI Namespace & Classes (`root\wmi`)
 - `GB_WMIACPI_Get` — Read-only EC/BIOS query methods (requires Administrator privilege)
-- `GB_WMIACPI_Set` — EC/BIOS write methods *(Phase 2 allows ONLY `SetChargePolicy` & `SetChargeStop`)*
+- `GB_WMIACPI_Set` — EC/BIOS write methods *(historical Phase 2 note: originally limited to `SetChargePolicy` & `SetChargeStop`; now superseded by the single-writer `HardwareReconciler` stack gated by the fail-closed DMI/BIOS `HardwareCompatibilityGate`)*
 - `GB_WMIACPI_Event` — WMI event notifications
 - `GB_WMIACPI_Data` — Data property class
 
@@ -71,7 +71,7 @@ Per `GBTService.Helper.RestoreChargeMode`, `SetChargePolicy` is called **first**
 | **Full Capacity** | `0` | `100` | `Policy=0`, `Stop=97` |
 
 ### Pure OS-Level Non-WMI Toggles
-- **Auto refresh rate, Bluetooth, Brightness, Night Light, Windows Power Mode (`Efficiency -> Performance`):** Zero EC WMI changes; handled via standard Windows APIs (`SetDisplayConfig`, WinRT Radio, monitor brightness, `PowerSetActiveOverlayScheme`).
+- **Auto refresh rate, Bluetooth, Brightness, Night Light, Windows Power Mode (`Efficiency -> Performance`):** Zero EC WMI changes; handled via standard Windows APIs (`SetDisplayConfig`, WinRT Radio, monitor brightness, `PowerSetActiveOverlayScheme`). Heimdall exposes Refresh Rate, Windows Power Mode, Brightness, and Display Sleep on **`05 // Power & Display`**, while keeping BIOS MUX (`SetPEG2orSG2`) strictly read-only.
 - **AI Power Gear (`Balanced -> AI Auto Gear`):** Handled in software (`AiPowerGearService.exe` / CPU MSRs), no EC WMI change.
 
 ---
@@ -142,5 +142,7 @@ Implemented & unit-tested (`35 passed, 0 failed`):
 ## 4. Phased Build Roadmap
 1. **Stage 1 (Done):** Read-only telemetry monitor (`heimdallctl`, WPF dashboard, tray, CSV logger, `--diff`).
 2. **Stage 2 (Done):** Temperature Governor in log-only mode + Battery Charge Limit (`SetChargePolicy`/`SetChargeStop`).
-3. **Stage 3 (Done):** Fan override + standalone watchdog (`3a`, done), Windows power plan / CPU freq caps (`3b`, done), GPU clock lock (`3c`, done), and sensor sanity/validation (`3d`, done).
-4. **Stage 4 (Next):** Tune governor thresholds with real gaming data in log-only mode, then enable active governor actions & separate fan/power profiles with safety floor.
+3. **Stage 3 (Done):** Fan override + standalone watchdog (`3a`), Windows power plan / CPU freq caps (`3b`), GPU clock lock (`3c`), and sensor sanity/validation (`3d`).
+4. **Stages 4–7 (Done):** Real-sensor soak & lowered-threshold runs, single-writer `AppCoordinator` / `HardwareReconciler`, 2-tier clamp & staged fan release ladder, Swiss Blueprint desktop UI (`HEIMDALL`), fail-closed DMI/BIOS gate, hardened `%ProgramFiles%` install, Zero-UAC autostart, and boot-loop breaker.
+5. **`v0.8.0` (Done):** Quick Setups (`Daily` = `Cool × Normal`), armed CPU cap sync fix, `05 // Power & Display` (refresh rate, Windows power mode, brightness, display sleep, read-only GPU routing), `06 // Settings` (per-alert audio/flash/tray toggles, autostart, hardware gate & sensors), Native NVAPI GPU Hotspot/MemJunc (default ON), and opt-in `DEMAND_START` PawnIO Intel CPU MSRs.
+6. **`v0.9.0` (Done):** Interactive 6-mode fan-curve graph + software custom fan-profile editor over verified `SetFixedFanSpeed` + `SetFixedFanStatus(1)` + `heimdall-failsafe.exe` (zero EC flash writes), `6×4` safety matrix, and `git clone` porting quick-start.
