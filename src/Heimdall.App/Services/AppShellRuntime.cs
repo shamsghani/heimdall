@@ -963,6 +963,109 @@ public sealed class AppShellRuntime : IDisposable
         ToastRaised?.Invoke($"Fixed duty target -> {clamped}/229.");
     }
 
+    public void SelectCustomFanProfile(string profileId)
+    {
+        if (string.IsNullOrWhiteSpace(profileId)) return;
+        CustomFanProfile? match = Coordinator.Settings.CustomFanProfiles.FirstOrDefault(
+            p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase));
+        if (match == null) return;
+        if (!RequireAdminForProfileWrite($"Custom fan profile '{match.Name}'")) return;
+
+        Coordinator.UpdateSettings(Coordinator.Settings with
+        {
+            SelectedCustomFanProfileId = match.Id,
+            SelectedFanProfile = FanProfileMode.Custom
+        }, persist: false);
+        Coordinator.CustomFanCurve.Reset();
+        _govLogger.WriteExecutionNote($"[UI] Selected custom fan curve '{match.Name}' ({match.SensorSource}, hyst={match.HysteresisC}°C)");
+        PollOnce();
+        ToastRaised?.Invoke($"Fan curve -> {match.Name} (software curve over Fixed duty).");
+    }
+
+    public void SaveCustomFanProfile(CustomFanProfile profile, bool selectAfterSave = true)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        CustomFanProfile safe = profile.Sanitize();
+        string selId = safe.Id;
+        List<CustomFanProfile> updated = AppSettingsStore.SaveCustomFanProfilesOnly(list =>
+        {
+            var next = new List<CustomFanProfile>(list);
+            int idx = next.FindIndex(p => string.Equals(p.Id, safe.Id, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) next[idx] = safe;
+            else next.Add(safe);
+            return next;
+        }, selectedId: selId);
+
+        Coordinator.UpdateSettings(Coordinator.Settings with
+        {
+            CustomFanProfiles = updated,
+            SelectedCustomFanProfileId = selectAfterSave ? selId : Coordinator.Settings.SelectedCustomFanProfileId,
+            SelectedFanProfile = selectAfterSave && CanWriteHardware ? FanProfileMode.Custom : Coordinator.Settings.SelectedFanProfile
+        }, persist: false);
+        Coordinator.CustomFanCurve.Reset();
+        _govLogger.WriteExecutionNote($"[UI] Saved custom fan curve '{safe.Name}' ({safe.Points.Count} pts, {safe.SensorSource}, hyst={safe.HysteresisC}°C)");
+        PollOnce();
+        ToastRaised?.Invoke($"Saved fan curve '{safe.Name}' ({safe.Points.Count} points).");
+    }
+
+    public void CreateCustomFanProfile(string rawName, CustomFanProfile? template = null)
+    {
+        string cleanName = (rawName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanName))
+        {
+            ToastRaised?.Invoke("Enter a name for the new fan profile.");
+            return;
+        }
+        if (cleanName.Length > CustomFanProfile.MaxNameLength)
+            cleanName = cleanName[..CustomFanProfile.MaxNameLength].Trim();
+
+        List<CustomFanProfile> existing = CustomFanProfileCatalog.SanitizeList(Coordinator.Settings.CustomFanProfiles);
+        if (existing.Count >= CustomFanProfileCatalog.MaxProfiles)
+        {
+            ToastRaised?.Invoke($"Maximum of {CustomFanProfileCatalog.MaxProfiles} custom fan profiles reached — delete one first.");
+            return;
+        }
+
+        CustomFanProfile src = (template ?? Coordinator.Settings.GetSelectedCustomFanProfile()).Sanitize();
+        var created = new CustomFanProfile
+        {
+            Id = CustomFanProfileCatalog.CreateCustomId(cleanName, existing),
+            Name = cleanName,
+            SensorSource = src.SensorSource,
+            HysteresisC = src.HysteresisC,
+            Points = src.Points.Select(p => new CustomFanCurvePoint(p.TempC, p.DutyRaw)).ToList()
+        }.Sanitize();
+
+        SaveCustomFanProfile(created, selectAfterSave: true);
+    }
+
+    public void DeleteCustomFanProfile(string profileId)
+    {
+        if (string.IsNullOrWhiteSpace(profileId)) return;
+        List<CustomFanProfile> existing = CustomFanProfileCatalog.SanitizeList(Coordinator.Settings.CustomFanProfiles);
+        if (existing.Count <= 1)
+        {
+            ToastRaised?.Invoke("Cannot delete the last remaining custom fan profile.");
+            return;
+        }
+
+        CustomFanProfile? target = existing.FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase));
+        if (target == null) return;
+
+        List<CustomFanProfile> updated = AppSettingsStore.SaveCustomFanProfilesOnly(
+            list => list.Where(p => !string.Equals(p.Id, target.Id, StringComparison.OrdinalIgnoreCase)).ToList());
+        string nextId = updated[0].Id;
+
+        Coordinator.UpdateSettings(Coordinator.Settings with
+        {
+            CustomFanProfiles = updated,
+            SelectedCustomFanProfileId = nextId
+        }, persist: false);
+        Coordinator.CustomFanCurve.Reset();
+        PollOnce();
+        ToastRaised?.Invoke($"Deleted fan curve '{target.Name}'.");
+    }
+
     public void SetPerformanceDisableDynamicBoost(bool disable)
     {
         if (!RequireAdminForProfileWrite("Dynamic Boost toggle")) return;
@@ -1081,6 +1184,7 @@ public sealed class AppShellRuntime : IDisposable
             EnableGovernorLogging = _govLogger.IsLogging,
             DisplayRefreshRateHz = LastDisplayState?.IsAvailable == true ? LastDisplayState.CurrentHz : null,
             WindowsPowerMode = LastPowerModeState?.IsAvailable == true ? LastPowerModeState.CurrentMode : null,
+            CustomFanProfileId = cur.SelectedFanProfile == FanProfileMode.Custom ? cur.SelectedCustomFanProfileId : null,
             IsBuiltIn = false
         }.Sanitize();
 

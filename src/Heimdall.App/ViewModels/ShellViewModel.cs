@@ -156,7 +156,7 @@ public sealed class ShellViewModel : ObservableObject
     public string ActivePageSubtitle => ActivePage switch
     {
         WorkstationPage.Overview => "EC WMI, NVML, HWiNFO64 SHM (including MemJunc advisory), fans, and active overrides",
-        WorkstationPage.Profiles => "Performance / Balanced / Cool / Efficiency profiles, 5×4 Fan×Power interlocks, read-only EC curve",
+        WorkstationPage.Profiles => "6×4 Fan×Power interlocks, interactive fan curve & custom profiles",
         WorkstationPage.ThermalSafety => "2-tier clamp, staged fan release ladder, latched cutoffs, and Sim Input bar",
         WorkstationPage.TelemetryLogs => "1 Hz CSV & governor logs, Ctrl+Shift+M marks, full-CSV cutoff scan, Event 41 forensics",
         WorkstationPage.PowerBattery => "Charge stop limit, refresh rate, Windows power mode, brightness, dGPU routing, managed plan",
@@ -167,7 +167,7 @@ public sealed class ShellViewModel : ObservableObject
     public string ActivePageIncrementNote => ActivePage switch
     {
         WorkstationPage.Overview => "Increment 2: KPI cards, 120-sample trend chart, active overrides pill, and Reset Peaks.",
-        WorkstationPage.Profiles => "Increment 3: 5×4 Fan×Power safety matrix, profile cards (provisional tags), Dynamic Boost toggle, read-only EC curve.",
+        WorkstationPage.Profiles => "Increment 3: 6×4 Fan×Power safety matrix, profile cards (provisional tags), Dynamic Boost toggle, interactive fan curve & custom profiles.",
         WorkstationPage.ThermalSafety => "Increment 4: Governor Arm/Disarm, threshold boxes (no LostFocus snap), 2-tier clamp, ladder controls, Sim Input drawer.",
         WorkstationPage.TelemetryLogs => "Increment 5: CSV/Gov log controls, mark list, full-CSV cutoff analyzer, companion-app status, crash forensics.",
         WorkstationPage.PowerBattery => "Increment 6: Charge stop slider/presets, managed plan controls, AC/DC caps readout, dGPU sleep monitor.",
@@ -302,9 +302,15 @@ public sealed class ShellViewModel : ObservableObject
         Action? onOpenStateFolder = null,
         Action<bool>? onSetNativeNvApi = null,
         Action<bool>? onSetPawnIoMsr = null,
-        Action? onOpenPawnIoSetup = null)
+        Action? onOpenPawnIoSetup = null,
+        Action<string>? onSelectCustomFanProfile = null,
+        Action<CustomFanProfile, bool>? onSaveCustomFanProfile = null,
+        Action<string, CustomFanProfile?>? onCreateCustomFanProfile = null,
+        Action<string>? onDeleteCustomFanProfile = null)
     {
-        Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
+        Profiles = new ProfilesViewModel(
+            onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve,
+            onSelectCustomFanProfile, onSaveCustomFanProfile, onCreateCustomFanProfile, onDeleteCustomFanProfile);
         ThermalSafety = new ThermalSafetyViewModel(
             onToggleArm, onApplyThresholds, onResetThresholds, onApplyClampCaps,
             onApplyLadder, onAckFault, onActivateTestSession, onDeactivateTestSession, onSetSimPreset);
@@ -442,7 +448,9 @@ public sealed class ShellViewModel : ObservableObject
             testSessionActive,
             testSessionBanner,
             simOverride,
-            hardwareCompat: hardwareCompat);
+            hardwareCompat: hardwareCompat,
+            customEvalReason: coordinator.LastCustomFanEval?.Reason,
+            customEvalTempC: coordinator.LastCustomFanEval?.SensorTempC);
     }
 
     public void UpdateFromPureState(
@@ -487,7 +495,9 @@ public sealed class ShellViewModel : ObservableObject
         string? hotkeyDisplayLabel = null,
         string? hotkeyStatusMessage = null,
         bool hotkeyEnabled = true,
-        HardwareCompatibilityResult? hardwareCompat = null)
+        HardwareCompatibilityResult? hardwareCompat = null,
+        string? customEvalReason = null,
+        double? customEvalTempC = null)
     {
         bool isHardwareVerified = hardwareCompat?.IsVerified ?? true;
         bool biosAccepted = hardwareCompat?.BiosAcceptedByUser ?? false;
@@ -587,7 +597,17 @@ public sealed class ShellViewModel : ObservableObject
             snap, guard, settings.SelectedPowerProfile, settings.SelectedFanProfile,
             isGovernorArmed, governorState, activeOverridesSummary, hasOwnedOverride,
             activeLadderDuty, dynamicFloorActive, historyCount, maxHistory);
-        Profiles.UpdateFromPureState(settings, dynamicFloor, desired, readback, canWriteHardware, curvePoints ?? [], curveError);
+        double? liveCpuT = snap.Ec.CpuTempC ?? snap.Hwinfo.CpuPackageTempC;
+        double? liveGpuT = snap.Ec.GpuTempSleeping ? null : (snap.Gpu.TempC ?? snap.Ec.GpuTempC);
+        double? liveCurveTemp = customEvalTempC ?? ((liveCpuT.HasValue && liveGpuT.HasValue)
+            ? Math.Max(liveCpuT.Value, liveGpuT.Value)
+            : (liveCpuT ?? liveGpuT));
+        int? liveDutyRaw = snap.Ec.IsAvailable && (snap.Ec.CpuFanDutyRaw.HasValue || snap.Ec.GpuFanDutyRaw.HasValue)
+            ? Math.Max(snap.Ec.CpuFanDutyRaw ?? 0, snap.Ec.GpuFanDutyRaw ?? 0)
+            : null;
+        Profiles.UpdateFromPureState(
+            settings, dynamicFloor, desired, readback, canWriteHardware, curvePoints ?? [], curveError,
+            liveCurveTemp, liveDutyRaw, customEvalReason);
         ThermalSafety.UpdateFromPureState(
             settings,
             guard,
@@ -657,7 +677,8 @@ public sealed class ShellViewModel : ObservableObject
             csvLogging,
             govLogging,
             curHz,
-            curPm);
+            curPm,
+            settings.SelectedCustomFanProfileId);
 
         bool idsMatch = SetupPresets.Count == list.Count;
         if (idsMatch)

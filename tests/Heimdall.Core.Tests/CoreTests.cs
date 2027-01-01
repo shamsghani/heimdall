@@ -175,6 +175,10 @@ internal static class Program
         Run("PawnIoServiceManager_ParseScQueryAndQc_DetectsRunningStoppedMissingAndDemandStart", PawnIoServiceManager_ParseScQueryAndQc_DetectsRunningStoppedMissingAndDemandStart);
         Run("ExtendedTelemetryMerger_PrioritizesNativeOverHwinfoAndFallsBackCleanly", ExtendedTelemetryMerger_PrioritizesNativeOverHwinfoAndFallsBackCleanly);
         Run("AppSettingsV2_SensorSources_SanitizeAndIsolatedSave", AppSettingsV2_SensorSources_SanitizeAndIsolatedSave);
+        Run("CustomFanProfile_SanitizeAndIsolatedSave_EnforcesMonotonicityAndBounds", CustomFanProfile_SanitizeAndIsolatedSave_EnforcesMonotonicityAndBounds);
+        Run("CustomFanCurveEvaluator_InterpolatesAppliesLoadAndDynamicFloorsAndHysteresis", CustomFanCurveEvaluator_InterpolatesAppliesLoadAndDynamicFloorsAndHysteresis);
+        Run("CustomFanCurveEvaluator_FallsBackToNormalWhenSensorsUnavailable", CustomFanCurveEvaluator_FallsBackToNormalWhenSensorsUnavailable);
+        Run("AppCoordinator_CustomFanProfile_DrivesFixedDutyWithWatchdogAndGovernorPrecedence", AppCoordinator_CustomFanProfile_DrivesFixedDutyWithWatchdogAndGovernorPrecedence);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -4826,7 +4830,7 @@ internal static class Program
             {
                 ProfileSafetyMatrixSnapshot matrix = ProfileSafetyMatrixMapper.Build(
                     tracker, duty, PowerProfileId.Cool, FanProfileMode.Fixed);
-                AssertEqual(20, matrix.Cells.Count, "Matrix must contain 4x5 = 20 cells");
+                AssertEqual(24, matrix.Cells.Count, "Matrix must contain 4x6 = 24 cells");
                 AssertEqual(dynamicActive, matrix.DynamicFloorActive, "DynamicFloorActive mismatch");
 
                 foreach (ProfileSafetyMatrixCell cell in matrix.Cells)
@@ -6735,6 +6739,167 @@ internal static class Program
             AppSettingsV2 reloaded = AppSettingsStore.LoadV2(path);
             AssertEqual(PowerProfileId.Cool, reloaded.SelectedPowerProfile, "Profile preserved");
             AssertTrue(reloaded.SensorSources.EnablePawnIoCpuMsr, "PawnIO toggle persisted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void CustomFanProfile_SanitizeAndIsolatedSave_EnforcesMonotonicityAndBounds()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-custom-fan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string path = Path.Combine(tmp, "heimdall-settings.json");
+            AppSettingsStore.SaveV2(AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Balanced }, path);
+
+            var messy = new CustomFanProfile
+            {
+                Id = "my-quiet-ramp",
+                Name = "  My Custom Quiet Ramp Over Max Name Limit  ",
+                SensorSource = FanCurveSensorSource.MaxCpuGpu,
+                HysteresisC = 99,
+                Points =
+                [
+                    new(80, 150),
+                    new(50, 120),
+                    new(65, 100), // dips below 50°C duty 120 -> must lift to 120
+                    new(10, 10),  // clamps to 30°C / 57 (or monotonic)
+                    new(120, 999) // clamps to 95°C / 229
+                ]
+            };
+
+            List<CustomFanProfile> saved = AppSettingsStore.SaveCustomFanProfilesOnly(list =>
+            {
+                list.Add(messy);
+                return list;
+            }, selectedId: "my-quiet-ramp", path: path);
+
+            AssertEqual(3, saved.Count, "2 default + 1 custom fan profile");
+            CustomFanProfile loaded = saved.First(p => p.Id == "my-quiet-ramp");
+            AssertEqual(CustomFanProfile.MaxNameLength, loaded.Name.Length, "Name truncated");
+            AssertEqual(10, loaded.HysteresisC, "Hysteresis clamped to 10°C");
+            AssertEqual(30, loaded.Points[0].TempC, "Min temp clamped to 30°C");
+            AssertEqual(57, loaded.Points[0].DutyRaw, "Min duty clamped to 57");
+            AssertEqual(95, loaded.Points[^1].TempC, "Max temp clamped to 95°C");
+            AssertEqual(229, loaded.Points[^1].DutyRaw, "Max duty clamped to 229");
+            for (int i = 1; i < loaded.Points.Count; i++)
+            {
+                AssertTrue(loaded.Points[i].TempC > loaded.Points[i - 1].TempC, "Temps strictly ascending");
+                AssertTrue(loaded.Points[i].DutyRaw >= loaded.Points[i - 1].DutyRaw, "Duty monotonically non-decreasing");
+            }
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(path);
+            AssertEqual(PowerProfileId.Balanced, reloaded.SelectedPowerProfile, "Isolated save preserves SelectedPowerProfile");
+            AssertEqual("my-quiet-ramp", reloaded.SelectedCustomFanProfileId, "Selected custom fan ID persisted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void CustomFanCurveEvaluator_InterpolatesAppliesLoadAndDynamicFloorsAndHysteresis()
+    {
+        var profile = new CustomFanProfile
+        {
+            Id = "test-ramp",
+            Name = "Test Ramp",
+            SensorSource = FanCurveSensorSource.MaxCpuGpu,
+            HysteresisC = 3,
+            Points = [new(40, 60), new(60, 100), new(80, 140)]
+        };
+
+        // Piecewise linear interpolation
+        AssertEqual(60, CustomFanCurveEvaluator.InterpolateDuty(profile.Points, 30), "Below first point clamps");
+        AssertEqual(80, CustomFanCurveEvaluator.InterpolateDuty(profile.Points, 50), "Midpoint 50C -> 80");
+        AssertEqual(140, CustomFanCurveEvaluator.InterpolateDuty(profile.Points, 90), "Above last point clamps");
+
+        var eval = new CustomFanCurveEvaluator();
+        DateTime t0 = DateTime.UtcNow;
+
+        // At 50°C on Cool -> 80/229
+        var r1 = eval.Evaluate(t0, profile, new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 45 }, new GpuTelemetry(), null, PowerProfileId.Cool, dynamicFloorActive: false);
+        AssertEqual(80, r1.EffectiveDuty, "50C -> 80/229");
+
+        // At 75°C on Performance (load floor 160 >= 70°C) -> curve=130 lifted to 160
+        var r2 = eval.Evaluate(t0.AddSeconds(1), profile, new EcTelemetry { IsAvailable = true, CpuTempC = 75, GpuTempC = 65 }, new GpuTelemetry(), null, PowerProfileId.Performance, dynamicFloorActive: false);
+        AssertTrue(r2.LoadFloorApplied, "Performance load floor engaged at 75C");
+        AssertEqual(160, r2.EffectiveDuty, "Lifted to 160/229");
+
+        // Small cooling by 2°C (< hysteresis 3°C) -> holds 160
+        var r3 = eval.Evaluate(t0.AddSeconds(5), profile, new EcTelemetry { IsAvailable = true, CpuTempC = 73, GpuTempC = 65 }, new GpuTelemetry(), null, PowerProfileId.Cool, dynamicFloorActive: false);
+        AssertEqual(160, r3.EffectiveDuty, "Hysteresis holds duty when drop < 3C");
+
+        // Drop to 50°C after cooldown -> steps down to 80
+        var r4 = eval.Evaluate(t0.AddSeconds(10), profile, new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 45 }, new GpuTelemetry(), null, PowerProfileId.Cool, dynamicFloorActive: false);
+        AssertEqual(80, r4.EffectiveDuty, "Steps down after hysteresis & cooldown");
+
+        // Dynamic thermal floor lifts Cool@50C (curve 80) -> 160
+        var r5 = eval.Evaluate(t0.AddSeconds(11), profile, new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 45 }, new GpuTelemetry(), null, PowerProfileId.Cool, dynamicFloorActive: true);
+        AssertTrue(r5.DynamicFloorApplied, "Dynamic floor applied");
+        AssertEqual(160, r5.EffectiveDuty, "Dynamic floor lifts to 160");
+    }
+
+    private static void CustomFanCurveEvaluator_FallsBackToNormalWhenSensorsUnavailable()
+    {
+        var profile = CustomFanProfileCatalog.CreateDefaults()[0];
+        var eval = new CustomFanCurveEvaluator();
+        var res = eval.Evaluate(DateTime.UtcNow, profile, new EcTelemetry { IsAvailable = false }, new GpuTelemetry { IsAvailable = false }, null, PowerProfileId.Cool, false);
+        AssertTrue(res.SensorUnavailable, "Unavailable sensors flagged");
+
+        var desired = HardwareDesiredStateResolver.Resolve(
+            AppSettingsV2.CreateDefault() with { SelectedFanProfile = FanProfileMode.Custom },
+            onAc: true,
+            ProfileSafetyFloor.ResolveStatic(PowerProfileId.Cool, FanProfileMode.Custom, 180),
+            null,
+            governorActionsArmed: false,
+            managePowerPlan: false,
+            externalTurboPreExisting: false,
+            activeLadderFixedDuty: null,
+            customFanEval: res);
+        AssertEqual(FanProfileMode.Normal, desired.DesiredFanMode, "Resolver falls back to Normal when sensor unavailable");
+        AssertEqual(null, desired.DesiredFixedFanDuty, "No fixed duty when falling back");
+    }
+
+    private static void AppCoordinator_CustomFanProfile_DrivesFixedDutyWithWatchdogAndGovernorPrecedence()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-custom-coord-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmp, "wd.json"), Path.Combine(tmp, "wd.txt"), "mock-wd.exe", 1234, DateTime.UtcNow);
+            var settings = AppSettingsV2.CreateDefault() with
+            {
+                SelectedPowerProfile = PowerProfileId.Cool,
+                SelectedFanProfile = FanProfileMode.Custom,
+                SelectedCustomFanProfileId = CustomFanProfileCatalog.DefaultBalancedId
+            };
+            using var coord = new AppCoordinator(settings, rec, wd, Path.Combine(tmp, "wd.json"));
+
+            DateTime t0 = DateTime.UtcNow;
+            var ec = new EcTelemetry { IsAvailable = true, CpuTempC = 65, GpuTempC = 55, FixedFanStatus = 0, AutoFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0 };
+            var gpu = new GpuTelemetry { IsAvailable = true, TempC = 55 };
+
+            // Balanced Ramp has (65C, 114)
+            CoordinatorTickResult tick1 = coord.Tick(t0, ec, gpu, null, ec, gpu, null, true, false, false);
+            AssertEqual(FanProfileMode.Fixed, tick1.DesiredState.DesiredFanMode, "Custom drives Fixed mode");
+            AssertEqual(114, tick1.DesiredState.DesiredFixedFanDuty, "65C Balanced Ramp = 114/229");
+            AssertTrue(tick1.DesiredState.NeedsWatchdog, "Watchdog required for custom fan curve");
+            AssertTrue(coord.Reconciler.FixedFanOverrideOwned, "Reconciler owns fixed fan override");
+
+            // Governor Warning/Clamp while armed still overrides custom curve to 229/229
+            PlanEnsureResult ensure = coord.EnableManagedPlan("Gaming (3.6GHz Cap)", true, t0.AddSeconds(1), out _);
+            AssertTrue(coord.ArmGovernor(ensure.ManagedPlanGuid, ensure.OriginalPlanGuid, ec, t0.AddSeconds(1), out _), "Arm ok");
+            var hotEc = ec with { CpuTempC = 96, GpuTempC = 86, FixedFanStatus = 1, FixedFanSpeed = 114 };
+            var hotGpu = gpu with { TempC = 86, PowerWatts = 95.0 };
+            CoordinatorTickResult tickHot = coord.Tick(t0.AddSeconds(2), hotEc, hotGpu, null, hotEc, hotGpu, null, true, false, false);
+            AssertEqual(229, tickHot.DesiredState.DesiredFixedFanDuty, "Governor Clamp overrides custom curve to 229/229");
         }
         finally
         {

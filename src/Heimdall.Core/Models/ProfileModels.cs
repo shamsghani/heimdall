@@ -17,8 +17,8 @@ public enum PowerProfileId
 }
 
 /// <summary>
-/// Verified EC fan profile modes only. Custom EC curve writes and SetFanModeNotify
-/// are intentionally excluded (deferred / unverifiable).
+/// Verified EC fan profile modes plus safe software Custom curve (over Fixed duty + watchdog).
+/// EC flash curve writes (SetFanIndexValue) and SetFanModeNotify are intentionally excluded.
 /// </summary>
 public enum FanProfileMode
 {
@@ -26,7 +26,175 @@ public enum FanProfileMode
     Auto,
     Step,
     Quiet,
-    Fixed
+    Fixed,
+    Custom
+}
+
+/// <summary>
+/// Temperature sensor driving a software custom fan curve.
+/// </summary>
+public enum FanCurveSensorSource
+{
+    MaxCpuGpu,
+    CpuOnly,
+    GpuOnly
+}
+
+public sealed record CustomFanCurvePoint(int TempC, int DutyRaw)
+{
+    [JsonIgnore]
+    public double DutyPercent => Math.Round(DutyRaw / 229.0 * 100.0, 1);
+
+    public CustomFanCurvePoint Sanitize() => new(
+        Math.Clamp(TempC, 30, 95),
+        Math.Clamp(DutyRaw, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty));
+}
+
+public sealed record CustomFanProfile
+{
+    public const int MaxNameLength = 24;
+    public const int MinPoints = 3;
+    public const int MaxPoints = 10;
+
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public FanCurveSensorSource SensorSource { get; init; } = FanCurveSensorSource.MaxCpuGpu;
+    public int HysteresisC { get; init; } = 3;
+    public List<CustomFanCurvePoint> Points { get; init; } = CustomFanProfileCatalog.CreateBalancedRampPoints();
+
+    public CustomFanProfile Sanitize()
+    {
+        string safeName = string.IsNullOrWhiteSpace(Name) ? "Custom Curve" : Name.Trim();
+        if (safeName.Length > MaxNameLength)
+            safeName = safeName[..MaxNameLength].Trim();
+
+        FanCurveSensorSource safeSensor = Enum.IsDefined(SensorSource)
+            ? SensorSource
+            : FanCurveSensorSource.MaxCpuGpu;
+        int safeHyst = Math.Clamp(HysteresisC, 1, 10);
+        string safeId = string.IsNullOrWhiteSpace(Id) ? CustomFanProfileCatalog.Slugify(safeName) : Id.Trim();
+
+        List<CustomFanCurvePoint> cleaned = SanitizePoints(Points);
+        return this with
+        {
+            Id = safeId,
+            Name = safeName,
+            SensorSource = safeSensor,
+            HysteresisC = safeHyst,
+            Points = cleaned
+        };
+    }
+
+    public static List<CustomFanCurvePoint> SanitizePoints(IEnumerable<CustomFanCurvePoint>? rawPoints)
+    {
+        if (rawPoints == null)
+            return CustomFanProfileCatalog.CreateBalancedRampPoints();
+
+        var byTemp = new SortedDictionary<int, int>();
+        foreach (CustomFanCurvePoint? pt in rawPoints)
+        {
+            if (pt == null) continue;
+            CustomFanCurvePoint s = pt.Sanitize();
+            if (!byTemp.TryGetValue(s.TempC, out int prev) || s.DutyRaw > prev)
+                byTemp[s.TempC] = s.DutyRaw;
+        }
+
+        if (byTemp.Count < MinPoints)
+            return CustomFanProfileCatalog.CreateBalancedRampPoints();
+
+        var result = new List<CustomFanCurvePoint>(Math.Min(byTemp.Count, MaxPoints));
+        int prevDuty = AppSettingsV2.MinFixedFanDuty;
+        foreach (var (temp, duty) in byTemp)
+        {
+            int monoDuty = Math.Max(duty, prevDuty);
+            result.Add(new CustomFanCurvePoint(temp, monoDuty));
+            prevDuty = monoDuty;
+            if (result.Count >= MaxPoints)
+                break;
+        }
+
+        return result;
+    }
+}
+
+public static class CustomFanProfileCatalog
+{
+    public const int MaxProfiles = 8;
+    public const string DefaultBalancedId = "balanced-ramp";
+    public const string DefaultAggressiveId = "aggressive-ramp";
+
+    public static List<CustomFanCurvePoint> CreateBalancedRampPoints() =>
+    [
+        new(40, 57),
+        new(55, 80),
+        new(65, 114),
+        new(75, 160),
+        new(85, 206),
+        new(92, 229)
+    ];
+
+    public static List<CustomFanCurvePoint> CreateAggressiveRampPoints() =>
+    [
+        new(40, 80),
+        new(52, 114),
+        new(62, 148),
+        new(72, 183),
+        new(82, 229)
+    ];
+
+    public static List<CustomFanProfile> CreateDefaults() =>
+    [
+        new CustomFanProfile
+        {
+            Id = DefaultBalancedId,
+            Name = "Balanced Ramp",
+            SensorSource = FanCurveSensorSource.MaxCpuGpu,
+            HysteresisC = 3,
+            Points = CreateBalancedRampPoints()
+        },
+        new CustomFanProfile
+        {
+            Id = DefaultAggressiveId,
+            Name = "Aggressive Ramp",
+            SensorSource = FanCurveSensorSource.MaxCpuGpu,
+            HysteresisC = 2,
+            Points = CreateAggressiveRampPoints()
+        }
+    ];
+
+    public static List<CustomFanProfile> SanitizeList(IEnumerable<CustomFanProfile>? items)
+    {
+        if (items == null)
+            return CreateDefaults();
+
+        var result = new List<CustomFanProfile>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (CustomFanProfile? raw in items)
+        {
+            if (raw == null) continue;
+            CustomFanProfile clean = raw.Sanitize();
+            if (!seen.Add(clean.Id)) continue;
+            result.Add(clean);
+            if (result.Count >= MaxProfiles) break;
+        }
+
+        return result.Count == 0 ? CreateDefaults() : result;
+    }
+
+    public static string Slugify(string name) => SetupPresetCatalog.Slugify(name);
+
+    public static string CreateCustomId(string name, IEnumerable<CustomFanProfile> existing)
+    {
+        var used = new HashSet<string>(existing.Select(p => p.Id), StringComparer.OrdinalIgnoreCase);
+        string baseSlug = Slugify(name);
+        if (!used.Contains(baseSlug)) return baseSlug;
+        for (int i = 2; i < 1000; i++)
+        {
+            string candidate = $"{baseSlug}-{i}";
+            if (!used.Contains(candidate)) return candidate;
+        }
+        return $"{baseSlug}-{Guid.NewGuid():N}"[..Math.Min(32, baseSlug.Length + 9)];
+    }
 }
 
 public sealed record PowerProfileSpec
@@ -461,6 +629,7 @@ public sealed record SetupPreset
     public bool EnableGovernorLogging { get; init; } = false;
     public int? DisplayRefreshRateHz { get; init; } = null;
     public WindowsPowerModePreset? WindowsPowerMode { get; init; } = null;
+    public string? CustomFanProfileId { get; init; } = null;
     public bool IsBuiltIn { get; init; } = false;
 
     [JsonIgnore]
@@ -483,6 +652,7 @@ public sealed record SetupPreset
                 FanProfileMode.Step => "STP",
                 FanProfileMode.Quiet => "QIT",
                 FanProfileMode.Fixed => $"F{FixedFanDuty}",
+                FanProfileMode.Custom => "CST",
                 _ => "NRM"
             };
             string baseTag;
@@ -700,7 +870,8 @@ public static class SetupPresetCatalog
         bool csvLogging,
         bool govLogging,
         int? currentRefreshRateHz = null,
-        WindowsPowerModePreset? currentWindowsPowerMode = null)
+        WindowsPowerModePreset? currentWindowsPowerMode = null,
+        string? currentCustomFanProfileId = null)
     {
         if (setups == null) return null;
 
@@ -710,6 +881,11 @@ public static class SetupPresetCatalog
             if (s.PowerProfile != power || s.FanProfile != fan)
                 continue;
             if (fan == FanProfileMode.Fixed && s.FixedFanDuty != fixedDuty)
+                continue;
+            if (fan == FanProfileMode.Custom &&
+                !string.IsNullOrWhiteSpace(s.CustomFanProfileId) &&
+                !string.IsNullOrWhiteSpace(currentCustomFanProfileId) &&
+                !string.Equals(s.CustomFanProfileId, currentCustomFanProfileId, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (power == PowerProfileId.Performance && s.PerformanceDisableDynamicBoost != effDynOff)
                 continue;
@@ -754,6 +930,8 @@ public sealed record AppSettingsV2
     public DisplayPowerSavingSettings DisplayPower { get; init; } = new();
     public AlertAudioSettings AlertAudio { get; init; } = new();
     public SensorSourceSettings SensorSources { get; init; } = new();
+    public string? SelectedCustomFanProfileId { get; init; } = CustomFanProfileCatalog.DefaultBalancedId;
+    public List<CustomFanProfile> CustomFanProfiles { get; init; } = CustomFanProfileCatalog.CreateDefaults();
     public List<SetupPreset> Setups { get; init; } = SetupPresetCatalog.CreateDefaults();
 
     /// <summary>
@@ -818,6 +996,11 @@ public sealed record AppSettingsV2
         DisplayPowerSavingSettings safeDisplayPower = (DisplayPower ?? new DisplayPowerSavingSettings()).Sanitize();
         AlertAudioSettings safeAlertAudio = (AlertAudio ?? new AlertAudioSettings()).Sanitize();
         SensorSourceSettings safeSensorSources = (SensorSources ?? new SensorSourceSettings()).Sanitize();
+        List<CustomFanProfile> safeCustomFans = CustomFanProfileCatalog.SanitizeList(CustomFanProfiles);
+        string safeCustomFanId = !string.IsNullOrWhiteSpace(SelectedCustomFanProfileId) &&
+                                 safeCustomFans.Any(p => string.Equals(p.Id, SelectedCustomFanProfileId, StringComparison.OrdinalIgnoreCase))
+            ? SelectedCustomFanProfileId!
+            : safeCustomFans[0].Id;
         List<SetupPreset> safeSetups = SetupPresetCatalog.SanitizeList(Setups);
 
         return this with
@@ -837,8 +1020,22 @@ public sealed record AppSettingsV2
             DisplayPower = safeDisplayPower,
             AlertAudio = safeAlertAudio,
             SensorSources = safeSensorSources,
+            SelectedCustomFanProfileId = safeCustomFanId,
+            CustomFanProfiles = safeCustomFans,
             Setups = safeSetups
         };
+    }
+
+    public CustomFanProfile GetSelectedCustomFanProfile()
+    {
+        List<CustomFanProfile> list = CustomFanProfileCatalog.SanitizeList(CustomFanProfiles);
+        if (!string.IsNullOrWhiteSpace(SelectedCustomFanProfileId))
+        {
+            CustomFanProfile? match = list.FirstOrDefault(p =>
+                string.Equals(p.Id, SelectedCustomFanProfileId, StringComparison.OrdinalIgnoreCase));
+            if (match != null) return match;
+        }
+        return list[0];
     }
 
     public PowerProfileSpec GetProfile(PowerProfileId id)

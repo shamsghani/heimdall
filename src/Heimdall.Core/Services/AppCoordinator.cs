@@ -28,6 +28,8 @@ public sealed class AppCoordinator : IDisposable
     public TemperatureGovernor Governor { get; }
     public DynamicThermalFloorTracker DynamicFloor { get; }
     public FanReleaseLadderTracker FanLadder { get; }
+    public CustomFanCurveEvaluator CustomFanCurve { get; }
+    public CustomFanCurveEvaluation? LastCustomFanEval { get; private set; }
     public HardwareReconciler Reconciler { get; }
     public WatchdogSupervisor Watchdog { get; }
 
@@ -105,6 +107,7 @@ public sealed class AppCoordinator : IDisposable
         Governor = new TemperatureGovernor(Settings.GovernorThresholds with { LogOnly = true });
         DynamicFloor = new DynamicThermalFloorTracker();
         FanLadder = new FanReleaseLadderTracker();
+        CustomFanCurve = new CustomFanCurveEvaluator();
     }
 
     public bool ArmGovernor(
@@ -146,6 +149,8 @@ public sealed class AppCoordinator : IDisposable
         IsGovernorArmed = false;
         Governor.UpdateConfig(Governor.Config with { LogOnly = true });
         FanLadder.Reset();
+        CustomFanCurve.Reset();
+        LastCustomFanEval = null;
 
         PowerProfileSpec prof = Settings.GetSelectedProfile();
         ReconcileResult res = Reconciler.ReleaseAllOverrides(
@@ -199,8 +204,12 @@ public sealed class AppCoordinator : IDisposable
             SelectedFanProfile = safe.FanProfile,
             FixedFanDuty = safe.FixedFanDuty,
             PerformanceDisableDynamicBoost = safe.PowerProfile == PowerProfileId.Performance && safe.PerformanceDisableDynamicBoost,
-            FanReleaseLadder = Settings.FanReleaseLadder with { Enabled = safe.FanReleaseLadderEnabled }
+            FanReleaseLadder = Settings.FanReleaseLadder with { Enabled = safe.FanReleaseLadderEnabled },
+            SelectedCustomFanProfileId = !string.IsNullOrWhiteSpace(safe.CustomFanProfileId)
+                ? safe.CustomFanProfileId
+                : Settings.SelectedCustomFanProfileId
         }, persist: false);
+        CustomFanCurve.Reset();
 
         error = null;
         return true;
@@ -413,6 +422,7 @@ public sealed class AppCoordinator : IDisposable
             Governor.ResetTrendBuffersOnResume();
             DynamicFloor.Reset();
             FanLadder.ResetTimersOnResume();
+            CustomFanCurve.Reset();
         }
 
         // 1b. Refresh passive EC baselines while idle with zero owned overrides
@@ -449,6 +459,25 @@ public sealed class AppCoordinator : IDisposable
             Settings.FanReleaseLadder,
             Governor.Config);
 
+        // 4b. Evaluate software custom fan curve against real un-mocked sensors (when selected)
+        CustomFanCurveEvaluation? customFanEval = null;
+        if (Settings.SelectedFanProfile == FanProfileMode.Custom)
+        {
+            customFanEval = CustomFanCurve.Evaluate(
+                nowUtc,
+                Settings.GetSelectedCustomFanProfile(),
+                realEc,
+                realGpu,
+                realHwinfo,
+                Settings.SelectedPowerProfile,
+                fanSafety.DynamicFloorActive);
+        }
+        else
+        {
+            CustomFanCurve.Reset();
+        }
+        LastCustomFanEval = customFanEval;
+
         // 5. Resolve single authoritative desired hardware state
         HardwareDesiredState desired = HardwareDesiredStateResolver.Resolve(
             Settings,
@@ -458,7 +487,8 @@ public sealed class AppCoordinator : IDisposable
             IsGovernorArmed,
             ManagePowerPlan,
             extTurboPreExisting,
-            activeLadderDuty);
+            activeLadderDuty,
+            customFanEval);
         LastDesiredState = desired;
 
         // 5b. Fail-closed DMI hardware gate: keep read-only telemetry/governor evaluation running,
@@ -549,6 +579,8 @@ public sealed class AppCoordinator : IDisposable
         IsGovernorArmed = false;
         Governor.UpdateConfig(Governor.Config with { LogOnly = true });
         FanLadder.Reset();
+        CustomFanCurve.Reset();
+        LastCustomFanEval = null;
 
         // Reset runtime session selection back to baseline (never persists over user defaults).
         Settings = (Settings with
@@ -582,6 +614,8 @@ public sealed class AppCoordinator : IDisposable
         IsGovernorArmed = false;
         Governor.UpdateConfig(Governor.Config with { LogOnly = true });
         FanLadder.Reset();
+        CustomFanCurve.Reset();
+        LastCustomFanEval = null;
         PowerProfileSpec prof = Settings.GetSelectedProfile();
         ReconcileResult res = Reconciler.ReleaseAllOverrides(
             prof.AcCpuCaps,

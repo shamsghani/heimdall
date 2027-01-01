@@ -50,6 +50,27 @@ Never enable hardware writes before completing discovery, a recovery plan, and p
 
 ---
 
+## Quick Start: Clone & Prerequisites
+
+1. **Prerequisites:**
+   - Windows 10/11 x64
+   - [Git](https://git-scm.com/)
+   - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+   - Optional (recommended): [HWiNFO64](https://www.hwinfo.com/) with **Shared Memory Support** enabled
+2. **Clone the repository and enter it:**
+   ```powershell
+   git clone https://github.com/shamsghani/heimdall.git
+   cd heimdall
+   ```
+3. **Optional read-only build & unit-test check:**
+   ```powershell
+   dotnet build Heimdall.sln -c Release
+   .\tests\Heimdall.Core.Tests\bin\Release\net8.0-windows\Heimdall.Core.Tests.exe
+   ```
+4. Proceed to **P0** below (`.\scripts\probe-laptop.ps1` from an elevated Administrator PowerShell), or open your local coding agent in the `heimdall` folder and follow [`docs/AGENT_PORTING_PROMPT.md`](AGENT_PORTING_PROMPT.md).
+
+---
+
 ## P0 — Run the Read-Only Discovery Probe
 
 Run from an **elevated Administrator PowerShell** (works non-admin too, but `root\wmi` enumeration requires Admin):
@@ -110,7 +131,7 @@ Update only the layers that differ for your laptop. Keep `AppCoordinator`, `Hard
 | `src/Heimdall.Core/Hardware/HwinfoSharedMemoryReader.cs` | Sensor label matching for Intel `i7-14650HX` + RTX 4070 Laptop (`GPU Memory Junction`, `GPU Hotspot`, `CPU Package`, `Core Max`) | Run `heimdallctl --list-hwinfo-temps` and adjust label regexes if your CPU/GPU exposes different names |
 | `src/Heimdall.Core/Services/CompanionProcessDetector.cs` | Detects `GCC`, `AutoPowerPlan`, `MSIAfterburner` | Add your OEM control app / power-plan helper process names so conflict warnings stay accurate |
 | `src/Heimdall.Core/Models/ProfileModels.cs` | Profile GPU clocks (`unlocked / 2100 / 1800 / 1500 MHz`), CPU caps, `FanReleaseLadder` rungs (`183 / 160`), `ThermalGuardSettings` (`88/92 · 82/85 · 98°C` unarmed, `97/89/100°C*` armed) | Recalibrate from P5/P6 data; keep unmeasured caps tagged `AcCpuCapsProvisional = true` / `BatteryCapsProvisional = true` |
-| `src/Heimdall.Core/Services/ProfileSafetyFloor.cs` | `5×4` Fan×Power matrix derived from AORUS 16X ASG thermals | Re-derive minimum fan duties from your P5/P6 thermal measurements; keep `Quiet` blocked on high-wattage profiles |
+| `src/Heimdall.Core/Services/ProfileSafetyFloor.cs` | `6×4` Fan×Power matrix derived from AORUS 16X ASG thermals (includes `Custom` software curve column) | Re-derive minimum fan duties from your P5/P6 thermal measurements; keep `Quiet` blocked on high-wattage profiles |
 | `src/Heimdall.Core/Services/HardwareFailsafeRestorer.cs` | Safe EC restore sequence (`ReleaseFixedFans` → other EC flags → `StepFan(1)` last → normal caps → original plan → GPU reset) | Match your laptop's verified safe restore sequence (especially any latch ordering pitfall!) |
 | `src/Heimdall.Core/Services/TelemetrySanity.cs` | Stall tach filter `>=6800 RPM @ duty=0`; GPU power outlier filter | Tune RPM ceiling and GPU max adapter wattage ceiling for your laptop |
 | `src/Heimdall.App/Services/SwissBlueprintPreview.cs` & `SwissBlueprintWindow.xaml` | UI title (`HEIMDALL`), unit label (`i7-14650HX · RTX 4070 · 230W AC`) | Cosmetic branding update after functional verification |

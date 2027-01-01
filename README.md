@@ -15,9 +15,9 @@ A Windows C#/.NET 8 replacement for **Gigabyte Control Center (GCC)** built arou
 
 > **Adapting this to another laptop?**
 > Unverified laptops run **read-only by default**—and read-only monitoring + forensics is the **recommended endpoint** unless you carefully verify each write lever one by one.
-> Start with the **Porting & Local-Agent Adaptation Kit**:
+> Quick start: `git clone https://github.com/shamsghani/heimdall.git; cd heimdall` (requires Git + [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)), then follow:
 > - [`scripts/probe-laptop.ps1`](scripts/probe-laptop.ps1) — 100% read-only hardware, WMI, GPU, power-plan, and HWiNFO discovery script
-> - [`docs/PORTING.md`](docs/PORTING.md) — Staged porting runbook (`P0 → P7`), recovery plan checklist, exact code touchpoints, and graceful-degradation guide
+> - [`docs/PORTING.md`](docs/PORTING.md) — Quick-start clone steps, staged porting runbook (`P0 → P7`), recovery plan checklist, exact code touchpoints, and graceful-degradation guide
 > - [`docs/AGENT_PORTING_PROMPT.md`](docs/AGENT_PORTING_PROMPT.md) — Copy-paste playbook for using your own local coding agent (Claude Code, Antigravity, Codex, Cursor, Gemini CLI) safely
 
 ---
@@ -44,7 +44,7 @@ Full empirically verified WMI surface, GCC mode table, and early stage notes liv
 ### 01 // Overview & Telemetry — 120-sample trend plotter, MemJunc advisory & active overrides
 ![Overview & Telemetry](docs/screenshots/01-overview.png)
 
-### 02 // Profiles & Curves — Requested vs verified read-back, `5×4` safety matrix & read-only EC curve
+### 02 // Profiles & Curves — `6×4` safety matrix, interactive fan curve graph & custom fan profiles
 ![Profiles & Curves](docs/screenshots/02-profiles-curves.png)
 
 ### 03 // Thermal Safety — Armed Hard Clamp, Test-Session banner, atomic thresholds & validation status
@@ -148,7 +148,7 @@ Temperature   FanRelease   ProfileSafety
 
 - `Efficiency` is intentionally named to avoid colliding with GCC's firmware `Eco` mode.
 - The `140 W` GPU limit requires GCC/firmware TPP signaling; no profile is labeled `140 W`.
-- Custom EC fan-curve writes (`SetFanIndexValue`) and `SetFanModeNotify` (no getter, unverifiable) are intentionally omitted; EC curve viewing is read-only.
+- Custom EC fan-curve writes (`SetFanIndexValue`) and `SetFanModeNotify` (no getter, unverifiable) are intentionally omitted. User-defined **Custom** fan profiles run strictly as deterministic software curves over the verified `SetFixedFanSpeed` + `SetFixedFanStatus(1)` path under `heimdall-failsafe.exe`, enforcing monotonic duty clamping, hysteresis, power-profile load floors, and the dynamic thermal floor.
 
 ---
 
@@ -176,10 +176,11 @@ Launch `Heimdall.App.exe` (works **read-only** without Admin; run elevated for h
 | Page | Purpose |
 |---|---|
 | **`01 // OVERVIEW & TELEMETRY`** | Live CPU/GPU/fan/battery KPI cards, 120-sample trend chart, MemJunc advisory pill, active overrides summary, Reset Peaks |
-| **`02 // PROFILES & CURVES`** | Performance/Balanced/Cool/Efficiency selector, `5×4` Fan×Power safety matrix sourced straight from `ProfileSafetyFloor`, requested vs verified read-back table, Dynamic Boost toggle, read-only EC fan curve |
+| **`02 // PROFILES & CURVES`** | Performance/Balanced/Cool/Efficiency selector, `6×4` Fan×Power safety matrix sourced straight from `ProfileSafetyFloor`, requested vs verified read-back table, Dynamic Boost toggle, interactive fan-curve graph for all 6 modes (`Normal`, `Auto`, `Step`, `Quiet`, `Fixed`, `Custom`) with live operating point, and custom software fan-profile editor over verified Fixed duty + watchdog |
 | **`03 // THERMAL SAFETY`** | Governor Arm/Disarm (OFF on launch unless opted in), atomic threshold editor (no LostFocus snap), 2-tier clamp caps, ladder settings, validation badges, non-persisted Test-Session presets, Sim Input bar (`Alarms Stay Real`) |
 | **`04 // TELEMETRY & LOGS`** | Start/stop CSV (`gov_armed` & `guard_tier` trailing columns) & governor logs, configurable global Mark Event hotkey (`Win32 1409` decoding), streaming background full-CSV cutoff scan, Recycle-Bin log hygiene preview, non-admin Event 41 & stale-watchdog forensics |
-| **`05 // POWER & BATTERY`** | EC-persistent battery charge stop (`Health 60%`, `Balanced 80%`, `Full 100%`, custom `50–95%`) with read-back verification, AC drain tracker, managed power plan controls, pinned clock probe, and **Stage 7b `05.4` Startup, Autostart & Boot Recovery** card |
+| **`05 // POWER & DISPLAY`** | EC-persistent battery charge stop (`Health 60%`, `Balanced 80%`, `Full 100%`, custom `50–95%`) with read-back verification, AC drain tracker, refresh rate switcher, Windows power mode, panel brightness & display sleep presets, read-only GPU routing, managed power plan controls, and pinned clock probe |
+| **`06 // SETTINGS`** | Per-alert audio/flash/tray notification toggles (amber `MUTE` badge), Zero-UAC Task Scheduler autostart, boot-loop breaker, tray behavior, DMI/BIOS hardware gate & `Accept BIOS Risk`, sensor source toggles (HWiNFO64 SHM, Native NVAPI, opt-in PawnIO Intel MSRs), hotkey link, and app state folder |
 
 ### Pure In-Memory Preview Mode (Zero Hardware / Zero Settings Writes)
 Render any page state without constructing `AppCoordinator`, `WatchdogSupervisor`, or hardware adapters:
@@ -190,7 +191,7 @@ Render any page state without constructing `AppCoordinator`, `WatchdogSupervisor
 
 Available presets:
 - Overview: `overview-normal`, `overview-warning`, `overview-clamp-mod`, `overview-clamp-hard`, `overview-sensor-fault`, `overview-cutoff`, `overview-dgpu-sleep`, `overview-full-120`
-- Profiles: `profiles-normal`, `profiles-floor-lift-mismatch`
+- Profiles: `profiles-normal`, `profiles-floor-lift-mismatch`, `profiles-curve-normal`, `profiles-curve-custom`
 - Thermal Safety: `safety-log-only`, `safety-armed-clamp-test-mode`, `safety-fault-validation-err`
 - Telemetry & Logs: `logs-idle-clean`, `logs-recording-cutoff-found`, `logs-nonadmin-forensics-hotkey-fail`
 - Power & Battery: `power-normal-80`, `power-managed-ac-drain`, `power-nonadmin-mismatch`, `power-stage7b-autostart-locked`, `power-stage7b-autostart-ready`
@@ -238,7 +239,7 @@ Built at `src\Heimdall.Cli\bin\Release\net8.0-windows\heimdallctl.exe`:
 dotnet build Heimdall.sln -c Release
 .\tests\Heimdall.Core.Tests\bin\Release\net8.0-windows\Heimdall.Core.Tests.exe
 ```
-Expected result: `Build succeeded (0 errors)`, **`139 passed, 0 failed`**, and all 4 sibling `heimdall-failsafe.{exe,dll,runtimeconfig.json,deps.json}` files copied next to `Heimdall.App.exe`.
+Expected result: `Build succeeded (0 errors)`, **`166 passed, 0 failed`**, and all 4 sibling `heimdall-failsafe.{exe,dll,runtimeconfig.json,deps.json}` files copied next to `Heimdall.App.exe`.
 
 ### Hardened `%ProgramFiles%` Install (Optional — Required for Zero-UAC Autostart)
 From an **elevated Administrator PowerShell** (with `Heimdall.App` closed):
@@ -276,7 +277,7 @@ From an **elevated Administrator PowerShell**:
 │   ├── Heimdall.Cli/          # heimdallctl CLI monitor, diff, sweep, analyzer & kill-tests
 │   └── Heimdall.Failsafe/     # Standalone out-of-process failsafe restorer
 ├── tests/
-│   └── Heimdall.Core.Tests/   # 139 standalone unit & mocked-hardware tests
+│   └── Heimdall.Core.Tests/   # 166 standalone unit & mocked-hardware tests
 └── Heimdall.sln
 ```
 

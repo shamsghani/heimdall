@@ -99,6 +99,20 @@ public static class ProfileSafetyFloor
         StaticFanFloorRule rule = GetRule(profile);
         int safeDuty = Math.Clamp(requestedFixedDuty, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty);
 
+        if (requestedMode == FanProfileMode.Custom)
+        {
+            return new FanSafetyResolution(
+                Profile: profile,
+                RequestedMode: requestedMode,
+                EffectiveMode: FanProfileMode.Custom,
+                RequestedFixedDuty: safeDuty,
+                EffectiveFixedDuty: safeDuty,
+                StaticFloorApplied: false,
+                DynamicFloorApplied: false,
+                DynamicFloorActive: false,
+                Reason: null);
+        }
+
         if (requestedMode == FanProfileMode.Quiet && !rule.AllowQuiet)
         {
             return new FanSafetyResolution(
@@ -270,6 +284,17 @@ public sealed class DynamicThermalFloorTracker
             };
         }
 
+        if (res.EffectiveMode == FanProfileMode.Custom)
+        {
+            return res with
+            {
+                EffectiveFixedDuty = Math.Max(res.EffectiveFixedDuty, DynamicMinFixedFanDuty),
+                DynamicFloorApplied = true,
+                DynamicFloorActive = true,
+                Reason = CombineReason(res.Reason, $"Dynamic floor: Custom curve minimum lifted to {DynamicMinFixedFanDuty}/229 ({tempDesc} >= {CpuEngageC:F0}/{GpuEngageC:F0}C for {EngageHoldSec:F0}s)")
+            };
+        }
+
         if (res.EffectiveMode == FanProfileMode.Fixed && res.EffectiveFixedDuty < DynamicMinFixedFanDuty)
         {
             return res with
@@ -417,8 +442,11 @@ public static class ProfileSafetyMatrixMapper
         FanProfileMode.Auto,
         FanProfileMode.Step,
         FanProfileMode.Quiet,
-        FanProfileMode.Fixed
+        FanProfileMode.Fixed,
+        FanProfileMode.Custom
     ];
+
+    private const int DynamicThermalFloorDuty = CustomFanCurveEvaluator.DynamicFloorMinDuty;
 
     public static ProfileSafetyMatrixSnapshot Build(
         DynamicThermalFloorTracker tracker,
@@ -451,12 +479,17 @@ public static class ProfileSafetyMatrixMapper
                     status = "LIFTED (DYN)";
                     detail = res.EffectiveMode == FanProfileMode.Fixed
                         ? $"Duty {res.EffectiveFixedDuty}"
-                        : $"→ {res.EffectiveMode}";
+                        : (res.EffectiveMode == FanProfileMode.Custom ? $"≥{DynamicThermalFloorDuty}/229" : $"→ {res.EffectiveMode}");
                 }
                 else if (res.StaticFloorApplied)
                 {
                     status = "FLOOR";
                     detail = $"Min {res.EffectiveFixedDuty}/229";
+                }
+                else if (fan == FanProfileMode.Custom)
+                {
+                    status = "ALLOWED";
+                    detail = $"≥57 / {rule.MinFixedFanDuty}@70°C";
                 }
                 else if (fan == FanProfileMode.Fixed)
                 {
@@ -546,9 +579,11 @@ public static class ProfileReadbackVerifier
         // 1. Fan mode / duty
         string reqFan = eff.PreserveExternalTurbo
             ? "Ext-Turbo (229)"
-            : (eff.DesiredFanMode == FanProfileMode.Fixed && eff.DesiredFixedFanDuty.HasValue
-                ? $"Fixed {eff.DesiredFixedFanDuty.Value}/229"
-                : eff.DesiredFanMode.ToString());
+            : (settings.SelectedFanProfile == FanProfileMode.Custom && eff.DesiredFanMode == FanProfileMode.Fixed && eff.DesiredFixedFanDuty.HasValue
+                ? $"Custom ({eff.DesiredFixedFanDuty.Value}/229)"
+                : (eff.DesiredFanMode == FanProfileMode.Fixed && eff.DesiredFixedFanDuty.HasValue
+                    ? $"Fixed {eff.DesiredFixedFanDuty.Value}/229"
+                    : eff.DesiredFanMode.ToString()));
 
         if (!snap.Ec.IsAvailable)
         {

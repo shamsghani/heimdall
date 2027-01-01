@@ -4,6 +4,19 @@ This file is a drop-in playbook for adapting Heimdall using your own local codin
 
 ---
 
+## Step 0 — Clone the Repo & Open Your Agent
+
+Prerequisites: Windows 10/11 x64, [Git](https://git-scm.com/), [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (optional: [HWiNFO64](https://www.hwinfo.com/) with Shared Memory Support enabled).
+
+```powershell
+git clone https://github.com/shamsghani/heimdall.git
+cd heimdall
+```
+
+Open your local coding agent in the `heimdall` folder, then paste the **Non-Negotiable Safety Contract** below followed by **Prompt P0**.
+
+---
+
 ## Non-Negotiable Safety Contract (Paste Into Your Agent's First Message)
 
 > **Rules for adapting Heimdall to this laptop:**

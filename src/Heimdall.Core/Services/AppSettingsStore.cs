@@ -181,6 +181,27 @@ public static class AppSettingsStore
         return updated;
     }
 
+    public static List<CustomFanProfile> SaveCustomFanProfilesOnly(
+        Func<List<CustomFanProfile>, List<CustomFanProfile>> updater,
+        string? selectedId = null,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        List<CustomFanProfile> current = CustomFanProfileCatalog.SanitizeList(existing.CustomFanProfiles);
+        List<CustomFanProfile> updated = CustomFanProfileCatalog.SanitizeList(updater(current));
+        string nextSelected = !string.IsNullOrWhiteSpace(selectedId) &&
+                              updated.Any(p => string.Equals(p.Id, selectedId, StringComparison.OrdinalIgnoreCase))
+            ? selectedId!
+            : (!string.IsNullOrWhiteSpace(existing.SelectedCustomFanProfileId) &&
+               updated.Any(p => string.Equals(p.Id, existing.SelectedCustomFanProfileId, StringComparison.OrdinalIgnoreCase))
+                ? existing.SelectedCustomFanProfileId!
+                : updated[0].Id);
+        SaveV2(existing with { CustomFanProfiles = updated, SelectedCustomFanProfileId = nextSelected }, target);
+        return updated;
+    }
+
     public static List<SetupPreset> SaveSetupsOnly(
         Func<List<SetupPreset>, List<SetupPreset>> updater,
         string? path = null)

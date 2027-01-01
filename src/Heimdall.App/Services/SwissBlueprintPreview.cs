@@ -91,6 +91,39 @@ public static class SwissBlueprintPreview
         var curve = BuildSampleCurve();
         var emptyFloor = new DynamicThermalFloorTracker();
 
+        if (key == "profiles-curve-normal" || key == "profiles-curve-custom")
+        {
+            bool isCustom = key == "profiles-curve-custom";
+            var pSettings = settings with
+            {
+                SelectedPowerProfile = isCustom ? PowerProfileId.Balanced : PowerProfileId.Cool,
+                SelectedFanProfile = isCustom ? FanProfileMode.Custom : FanProfileMode.Normal,
+                SelectedCustomFanProfileId = CustomFanProfileCatalog.DefaultBalancedId
+            };
+            var ec = MakeEc(68, 62, 3920, 3710, isCustom ? 128 : 137, fixedOn: isCustom ? 1 : 0, fixedSpd: isCustom ? 128 : 0, dynGetter: 0);
+            var gpu = MakeGpu(62, 68.4, 115.0, 2100, 8000, 0, "None");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(67, 65, 31.2, 68.1, 70.0), null, GuardState.Ok, "OK");
+            var desired = HardwareDesiredStateResolver.Resolve(
+                pSettings, true, ProfileSafetyFloor.ResolveStatic(pSettings.SelectedPowerProfile, pSettings.SelectedFanProfile, 180),
+                snap.Governor, false, false, false, null,
+                isCustom ? new CustomFanCurveEvaluation(false, 68, "Max(CPU/GPU)", 128, 128, false, false, "Balanced Ramp", "Balanced Ramp (68°C): 128/229") : null);
+            var rbItems = new List<ProfileReadbackItem>
+            {
+                new("Fans (EC)", isCustom ? "Custom (128/229)" : "Normal", isCustom ? "Fixed 128/229" : "Normal", true, false, "Verified"),
+                new("GPU Clock", isCustom ? "210..2100 MHz" : "210..1800 MHz", isCustom ? "210..2100 MHz" : "210..1800 MHz", true, false, "Verified"),
+                new("Dynamic Boost", "ON (Default)", "ON (getter=0)", true, false, "Verified"),
+                new("CPU Caps", "E2800/P3600 (AC)", "Unmanaged Plan", true, true, "Unmanaged")
+            };
+            var rb = new ProfileReadbackReport(rbItems, false, "VERIFIED: All live hardware read-backs match requested profile state.");
+            return new SwissPreviewPayload(
+                WorkstationPage.Profiles, pSettings, emptyFloor, desired, rb, [snap], snap, guard,
+                WatchdogRunning: isCustom, IsGovernorArmed: false, GovernorState.Normal,
+                ActiveOverridesSummary: isCustom ? "Fans 128/229 | GPU 210..2100" : "None (Log-Only)",
+                HasOwnedOverride: isCustom, ActiveLadderDuty: null,
+                IsAdmin: true, ManagingPlan: false, CutoffLatched: false, CutoffFlashHigh: false,
+                CutoffText: "", SecondaryAlert: null, FanCurve: curve, EventMarkCount: 0);
+        }
+
         if (key == "overview-unverified-hw")
         {
             var ec = new EcTelemetry { IsAvailable = false, Error = "Unverified laptop model — read-only mode" };

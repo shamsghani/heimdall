@@ -301,199 +301,263 @@
             </DockPanel>
         </Border>
 
-        <!-- Bottom Grid: 02.3 5x4 Safety Matrix (Left) + 02.4 Read-Only 15-pt EC Fan Curve (Right) -->
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.65*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- 02.3 Interactive Fan Curve Graph & Custom Profile Editor -->
+        <Border Style="{StaticResource BpCardBorder}" Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{StaticResource BpOkBgBrush}" BorderBrush="{StaticResource BpOkBrush}" BorderThickness="1" Padding="7,2" Margin="0,0,8,0">
+                            <TextBlock Text="{Binding LiveOperatingPointText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpOkBrush}" FontSize="9.5" FontWeight="Bold" />
+                        </Border>
+                        <Button Content="Refresh EC" Style="{StaticResource BpSecondaryButton}" Command="{Binding RefreshCurveCommand}"
+                                Visibility="{Binding IsNotCustomModeSelected, Converter={StaticResource BoolToVis}}" Padding="8,3" FontSize="9.5" Margin="0,0,6,0" />
+                        <Button Content="Edit Custom Curve" Style="{StaticResource BpPrimaryButton}" Command="{Binding SwitchToCustomModeCommand}"
+                                Visibility="{Binding IsNotCustomModeSelected, Converter={StaticResource BoolToVis}}" Padding="9,3" FontSize="9.5" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding CurveGraphTitleText}" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                </DockPanel>
 
-            <!-- 02.3 5×4 Fan×Power Safety Floor Matrix -->
-            <Border Grid.Column="0" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <Border DockPanel.Dock="Right" Padding="6,2" BorderThickness="1">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
-                                    <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                <!-- Custom Curve Toolbar (visible only in Custom mode) -->
+                <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,6" Margin="0,0,0,8"
+                        Visibility="{Binding IsCustomModeSelected, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Sensor:" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox SelectedIndex="{Binding SelectedSensorSourceIndex, Mode=TwoWay}" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Width="108" Margin="0,0,8,0">
+                                    <ComboBoxItem Content="Max(CPU, GPU)" />
+                                    <ComboBoxItem Content="CPU Only" />
+                                    <ComboBoxItem Content="GPU Only" />
+                                </ComboBox>
+                                <TextBlock Text="Hyst:" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox SelectedIndex="{Binding SelectedHysteresisIndex, Mode=TwoWay}" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Width="54">
+                                    <ComboBoxItem Content="2°C" />
+                                    <ComboBoxItem Content="3°C" />
+                                    <ComboBoxItem Content="5°C" />
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Profile:" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <ComboBox ItemsSource="{Binding CustomFanProfiles}" SelectedItem="{Binding SelectedCustomProfile, Mode=TwoWay}"
+                                          DisplayMemberPath="Name" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Width="150" Margin="0,0,6,0" />
+                                <Button Content="+ New" Style="{StaticResource BpSecondaryButton}" Command="{Binding ToggleCreateCustomCommand}" Padding="7,3" FontSize="9" Margin="0,0,5,0" />
+                                <Button Content="Save &amp; Apply" Command="{Binding SaveCustomCurveCommand}" Padding="8,3" FontSize="9" Margin="0,0,5,0">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource BpPrimaryButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasUnsavedCurveEdits}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource BpWarnBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="Reset" Style="{StaticResource BpSecondaryButton}" Command="{Binding ResetCustomCurveEditsCommand}"
+                                        IsEnabled="{Binding HasUnsavedCurveEdits}" Padding="7,3" FontSize="9" Margin="0,0,5,0" />
+                                <Button Content="Delete" Style="{StaticResource BpDangerButton}" Command="{Binding DeleteCustomProfileCommand}"
+                                        IsEnabled="{Binding CanDeleteCustomProfile}" Padding="7,3" FontSize="9" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Inline Create New Custom Profile Row -->
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsCreatingCustomProfile, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="New curve name:" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding NewCustomProfileName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource BpInputBox}" Width="180" Padding="5,2" FontSize="9.5" MaxLength="24" Margin="0,0,6,0" />
+                            <Button Content="Create" Style="{StaticResource BpPrimaryButton}" Command="{Binding ConfirmCreateCustomCommand}" Padding="9,2" FontSize="9" Margin="0,0,4,0" />
+                            <Button Content="×" Style="{StaticResource BpSecondaryButton}" Command="{Binding CancelCreateCustomCommand}" Padding="6,2" FontSize="9" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Blueprint Graph Canvas -->
+                <Border Background="#FAFBFD" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1.5" ClipToBounds="True">
+                    <Canvas x:Name="FanCurveCanvas"
+                            Height="230"
+                            Background="#FAFBFD"
+                            SizeChanged="FanCurveCanvas_SizeChanged"
+                            MouseLeftButtonDown="FanCurveCanvas_MouseLeftButtonDown"
+                            MouseMove="FanCurveCanvas_MouseMove"
+                            MouseLeftButtonUp="FanCurveCanvas_MouseLeftButtonUp"
+                            MouseRightButtonDown="FanCurveCanvas_MouseRightButtonDown"
+                            MouseLeave="FanCurveCanvas_MouseLeave" />
+                </Border>
+
+                <!-- Footer Legend & Coordinate Strip -->
+                <DockPanel Margin="0,6,0,0">
+                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" Margin="12,0,0,0"
+                               Text="● Green=Live  — Blue=Active  -- Slate=EC Ref  -- Amber=Safety Floor" />
+                    <TextBlock FontSize="9" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                <Setter Property="Foreground" Value="{StaticResource BpInkMutedBrush}" />
+                                <Setter Property="Text" Value="{Binding FanCurveStatusText}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCustomModeSelected}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource BpInkBrush}" />
+                                        <Setter Property="Text" Value="{Binding EditingPointsCompactText}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </DockPanel>
+                <TextBlock Text="Drag nodes to shape curve · Double-click empty plot to add (max 10) · Right-click node to remove (min 3). Runs safely as software curve over Fixed duty + watchdog (no EC flash writes)."
+                           Style="{StaticResource BpUiText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0"
+                           Visibility="{Binding IsCustomModeSelected, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Border>
+
+        <!-- 02.4 6×4 Fan×Power Safety Floor Matrix (Full Width) -->
+        <Border Style="{StaticResource BpCardBorder}" Padding="11">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Border DockPanel.Dock="Right" Padding="6,2" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DynamicFloorActive}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock FontSize="9" FontWeight="Bold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                    <Setter Property="Text" Value="DYN FLOOR: STANDBY" />
+                                    <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding DynamicFloorActive}" Value="True">
-                                            <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                            <Setter Property="Text" Value="DYN FLOOR: LIFTING (≥78/72°C)" />
+                                            <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </Border.Style>
-                            <TextBlock FontSize="9" FontWeight="Bold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
-                                        <Setter Property="Text" Value="DYN FLOOR: STANDBY" />
-                                        <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding DynamicFloorActive}" Value="True">
-                                                <Setter Property="Text" Value="DYN FLOOR: LIFTING (≥78/72°C)" />
-                                                <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Border>
-                        <TextBlock Text="02.3 // 5×4 SAFETY MATRIX (FROM CORE ProfileSafetyFloor)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
-                    </DockPanel>
-
-                    <!-- Column Headers -->
-                    <Grid Margin="0,0,0,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="96" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="POWER \ FAN" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" />
-                        <TextBlock Grid.Column="1" Text="NORMAL" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Grid.Column="2" Text="AUTO" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Text="STEP" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Grid.Column="4" Text="QUIET" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Grid.Column="5" Text="FIXED" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                    </Grid>
-
-                    <!-- Matrix Rows -->
-                    <ItemsControl ItemsSource="{Binding MatrixRows}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="96" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0">
-                                        <TextBlock Text="{Binding RowLabel}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" />
-                                        <TextBlock Text="{Binding FloorHint}" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" />
-                                    </StackPanel>
-                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <UniformGrid Columns="5" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Button Command="{Binding DataContext.SelectMatrixCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding}"
-                                                        ToolTip="{Binding TooltipReason}"
-                                                        Cursor="Hand" Margin="2,0" Padding="0" HorizontalContentAlignment="Stretch">
-                                                    <Button.Template>
-                                                        <ControlTemplate TargetType="Button">
-                                                            <Border BorderThickness="1" Padding="4,6">
-                                                                <Border.Style>
-                                                                    <Style TargetType="Border">
-                                                                        <Setter Property="Background" Value="#FFFFFF" />
-                                                                        <Setter Property="BorderBrush" Value="{StaticResource BpGridLineBrush}" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding CellKind}" Value="Blocked">
-                                                                                <Setter Property="Background" Value="{StaticResource BpHatchLockedBrush}" />
-                                                                                <Setter Property="BorderBrush" Value="{StaticResource BpFaultBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding CellKind}" Value="DynamicLift">
-                                                                                <Setter Property="Background" Value="{StaticResource BpHatchRampBrush}" />
-                                                                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding CellKind}" Value="StaticFloor">
-                                                                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
-                                                                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding CellKind}" Value="SafeDyn">
-                                                                                <Setter Property="Background" Value="#F0F9FF" />
-                                                                                <Setter Property="BorderBrush" Value="{StaticResource BpCyanBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                                <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
-                                                                                <Setter Property="BorderThickness" Value="2.5" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Border.Style>
-                                                                <StackPanel HorizontalAlignment="Center">
-                                                                    <TextBlock Text="{Binding StatusLabel}" FontSize="8.5" FontWeight="Bold" HorizontalAlignment="Center">
-                                                                        <TextBlock.Style>
-                                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
-                                                                                <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
-                                                                                <Style.Triggers>
-                                                                                    <DataTrigger Binding="{Binding CellKind}" Value="Blocked">
-                                                                                        <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
-                                                                                    </DataTrigger>
-                                                                                    <DataTrigger Binding="{Binding CellKind}" Value="DynamicLift">
-                                                                                        <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
-                                                                                    </DataTrigger>
-                                                                                    <DataTrigger Binding="{Binding CellKind}" Value="StaticFloor">
-                                                                                        <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
-                                                                                    </DataTrigger>
-                                                                                    <DataTrigger Binding="{Binding CellKind}" Value="SafeDyn">
-                                                                                        <Setter Property="Foreground" Value="{StaticResource BpCyanBrush}" />
-                                                                                    </DataTrigger>
-                                                                                </Style.Triggers>
-                                                                            </Style>
-                                                                        </TextBlock.Style>
-                                                                    </TextBlock>
-                                                                    <TextBlock Text="{Binding DetailLabel}" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
-                                                                </StackPanel>
-                                                            </Border>
-                                                        </ControlTemplate>
-                                                    </Button.Template>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <TextBlock Text="Hatch legend: Red stripes = Quiet blocked -> Normal · Amber stripes = Dynamic floor lift (≥78°C CPU / 72°C GPU for 5 s). Hover any cell for measured rationale."
-                               Style="{StaticResource BpUiText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
-                </StackPanel>
-            </Border>
-
-            <!-- 02.4 Read-Only 15-Point EC Fan Curve -->
-            <Border Grid.Column="2" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
-                <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource BpSecondaryButton}" Command="{Binding RefreshCurveCommand}" Padding="8,2" FontSize="10" />
-                        <TextBlock Text="02.4 // EC FAN CURVE (READ-ONLY)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding FanCurveStatusText}" Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap" />
-                    <DataGrid ItemsSource="{Binding FanCurvePoints}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False"
-                              CanUserDeleteRows="False"
-                              CanUserResizeRows="False"
-                              HeadersVisibility="Column"
-                              GridLinesVisibility="Horizontal"
-                              HorizontalGridLinesBrush="{StaticResource BpGridLineBrush}"
-                              BorderBrush="{StaticResource BpInkBrush}"
-                              BorderThickness="1"
-                              Background="#FFFFFF"
-                              RowBackground="#FFFFFF"
-                              AlternatingRowBackground="#F8FAFC"
-                              Foreground="{StaticResource BpInkBrush}"
-                              FontFamily="Cascadia Mono, Consolas"
-                              FontSize="10"
-                              MaxHeight="210">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Idx" Binding="{Binding Index}" Width="40" />
-                            <DataGridTextColumn Header="Temp °C" Binding="{Binding TemperatureC}" Width="*" />
-                            <DataGridTextColumn Header="Raw /229" Binding="{Binding DutyRaw}" Width="*" />
-                            <DataGridTextColumn Header="Duty %" Binding="{Binding DutyPercent, StringFormat={}{0:F1}%}" Width="*" />
-                        </DataGrid.Columns>
-                    </DataGrid>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <TextBlock Text="02.4 // 6×4 SAFETY MATRIX (FROM CORE ProfileSafetyFloor)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
                 </DockPanel>
-            </Border>
-        </Grid>
+
+                <!-- Column Headers -->
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="POWER \ FAN" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" />
+                    <TextBlock Grid.Column="1" Text="NORMAL" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="AUTO" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="STEP" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="4" Text="QUIET" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="5" Text="FIXED" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="6" Text="CUSTOM" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" HorizontalAlignment="Center" />
+                </Grid>
+
+                <!-- Matrix Rows -->
+                <ItemsControl ItemsSource="{Binding MatrixRows}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0">
+                                    <TextBlock Text="{Binding RowLabel}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Text="{Binding FloorHint}" Style="{StaticResource BpMonoText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" />
+                                </StackPanel>
+                                <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="6" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Command="{Binding DataContext.SelectMatrixCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    ToolTip="{Binding TooltipReason}"
+                                                    Cursor="Hand" Margin="2,0" Padding="0" HorizontalContentAlignment="Stretch">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border BorderThickness="1" Padding="4,5">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#FFFFFF" />
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource BpGridLineBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding CellKind}" Value="Blocked">
+                                                                            <Setter Property="Background" Value="{StaticResource BpHatchLockedBrush}" />
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource BpFaultBrush}" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding CellKind}" Value="DynamicLift">
+                                                                            <Setter Property="Background" Value="{StaticResource BpHatchRampBrush}" />
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding CellKind}" Value="StaticFloor">
+                                                                            <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding CellKind}" Value="SafeDyn">
+                                                                            <Setter Property="Background" Value="#F0F9FF" />
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource BpCyanBrush}" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource BpCobaltBrush}" />
+                                                                            <Setter Property="BorderThickness" Value="2.5" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <StackPanel HorizontalAlignment="Center">
+                                                                <TextBlock Text="{Binding StatusLabel}" FontSize="8.5" FontWeight="Bold" HorizontalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                                                            <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding CellKind}" Value="Blocked">
+                                                                                    <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding CellKind}" Value="DynamicLift">
+                                                                                    <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding CellKind}" Value="StaticFloor">
+                                                                                    <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding CellKind}" Value="SafeDyn">
+                                                                                    <Setter Property="Foreground" Value="{StaticResource BpCyanBrush}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                                <TextBlock Text="{Binding DetailLabel}" Style="{StaticResource BpMonoText}" FontSize="8.5" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Hatch legend: Red stripes = Quiet blocked → Normal · Amber stripes = Dynamic floor lift (≥78°C CPU / 72°C GPU for 5 s). Hover any cell for measured rationale."
+                           Style="{StaticResource BpUiText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
     </StackPanel>
 </UserControl>

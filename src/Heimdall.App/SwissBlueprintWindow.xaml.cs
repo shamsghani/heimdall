@@ -195,7 +195,11 @@ public partial class SwissBlueprintWindow : Window
             onOpenStateFolder: () => _runtime.OpenStateFolder(),
             onSetNativeNvApi: en => _runtime.SetNativeNvApiEnabled(en),
             onSetPawnIoMsr: en => _ = _runtime.SetPawnIoCpuMsrEnabledAsync(en),
-            onOpenPawnIoSetup: () => _runtime.OpenPawnIoInstallPage());
+            onOpenPawnIoSetup: () => _runtime.OpenPawnIoInstallPage(),
+            onSelectCustomFanProfile: id => _runtime.SelectCustomFanProfile(id),
+            onSaveCustomFanProfile: (prof, sel) => _runtime.SaveCustomFanProfile(prof, sel),
+            onCreateCustomFanProfile: (name, tpl) => _runtime.CreateCustomFanProfile(name, tpl),
+            onDeleteCustomFanProfile: id => _runtime.DeleteCustomFanProfile(id));
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>

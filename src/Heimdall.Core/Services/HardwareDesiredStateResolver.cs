@@ -60,7 +60,8 @@ public static class HardwareDesiredStateResolver
         bool governorActionsArmed,
         bool managePowerPlan,
         bool externalTurboPreExisting,
-        int? activeLadderFixedDuty = null)
+        int? activeLadderFixedDuty = null,
+        CustomFanCurveEvaluation? customFanEval = null)
     {
         AppSettingsV2 safe = (settings ?? AppSettingsV2.CreateDefault()).Sanitize();
         PowerProfileSpec profile = safe.GetSelectedProfile();
@@ -141,6 +142,21 @@ public static class HardwareDesiredStateResolver
         FanSafetyResolution safeFan = fanSafety ?? ProfileSafetyFloor.ResolveStatic(profile.Id, safe.SelectedFanProfile, safe.FixedFanDuty);
         FanProfileMode fanMode = safeFan.EffectiveMode;
         int? fixedDuty = fanMode == FanProfileMode.Fixed ? safeFan.EffectiveFixedDuty : null;
+        bool customCurveApplied = false;
+        if (fanMode == FanProfileMode.Custom)
+        {
+            if (customFanEval == null || customFanEval.SensorUnavailable)
+            {
+                fanMode = FanProfileMode.Normal;
+                fixedDuty = null;
+            }
+            else
+            {
+                fanMode = FanProfileMode.Fixed;
+                fixedDuty = Math.Clamp(customFanEval.EffectiveDuty, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty);
+                customCurveApplied = true;
+            }
+        }
         bool ladderApplied = false;
         if (governorActionsArmed && activeLadderFixedDuty.HasValue && !externalTurboPreExisting)
         {
@@ -164,7 +180,9 @@ public static class HardwareDesiredStateResolver
 
         string normalFanLabel = ladderApplied
             ? $"Ladder({fixedDuty!.Value})"
-            : (fixedDuty.HasValue ? $"Fixed({fixedDuty.Value})" : fanMode.ToString());
+            : (customCurveApplied && customFanEval != null
+                ? $"Custom({customFanEval.ProfileName}:{fixedDuty!.Value})"
+                : (fixedDuty.HasValue ? $"Fixed({fixedDuty.Value})" : fanMode.ToString()));
         string normalGpuLabel = profGpu.HasValue ? $"GPU<={profGpu.Value}" : "GPU=Unlocked";
         return new HardwareDesiredState
         {
